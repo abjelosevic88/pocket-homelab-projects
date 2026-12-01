@@ -92,3 +92,21 @@ func (s *Store) ThreadUsersSince(ctx context.Context, since string) ([]int64, er
 	}
 	return out, rows.Err()
 }
+
+// IssuePanels lists the person's panels on the issue (draft_id "panel:<id>"), newest first.
+func (s *Store) IssuePanels(ctx context.Context, issueID, userID int64) ([]IssueThread, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+threadCols+` FROM issue_threads WHERE issue_id = ? AND user_id = ? AND draft_id LIKE 'panel:%' ORDER BY created_at DESC, id DESC`, issueID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IssueThread{}
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}

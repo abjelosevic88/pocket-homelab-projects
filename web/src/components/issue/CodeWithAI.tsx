@@ -20,6 +20,14 @@ const ACTIONS: { id: Action; label: string; icon: string; hint: string }[] = [
   { id: 'chat', label: 'Chat about it', icon: 'message', hint: 'Talk it through with the code at hand' },
 ]
 
+/** "Think it through": the issue put to a panel of the person's models in Pocket AI. */
+type PanelKind = 'plan' | 'brainstorm' | 'council'
+const PANELS: { id: PanelKind; label: string; icon: string; hint: string }[] = [
+  { id: 'plan', label: 'Plan it', icon: 'checklist', hint: 'Each model writes a plan, then one merged plan' },
+  { id: 'brainstorm', label: 'Brainstorm', icon: 'zap', hint: 'Ideas, built on each other, grouped' },
+  { id: 'council', label: 'Council', icon: 'users', hint: 'Is it worth it, is the approach right, risks' },
+]
+
 const STATUS: Record<string, { dot: 'ok' | 'warn' | 'error' | 'off'; label: string }> = {
   draft: { dot: 'off', label: 'Draft, not sent' }, running: { dot: 'ok', label: 'Working' }, waiting: { dot: 'warn', label: 'Waiting for you' },
   error: { dot: 'error', label: 'Stopped with an error' }, idle: { dot: 'off', label: 'Done' }, archived: { dot: 'off', label: 'Archived' },
@@ -57,10 +65,11 @@ export function useIssueCode(issue: IssueDetail | null, version: number): IssueC
   return { list, worktrees, detail, reload, patch }
 }
 
-type ActionKind = 'investigate' | 'fix' | 'chat' | 'fork' | 'other'
-const ACTION_ICON: Record<ActionKind, string> = { investigate: 'search', fix: 'code', chat: 'message', fork: 'git-branch', other: 'sparkles' }
+type ActionKind = 'investigate' | 'fix' | 'chat' | 'fork' | 'panel' | 'other'
+const ACTION_ICON: Record<ActionKind, string> = { investigate: 'search', fix: 'code', chat: 'message', fork: 'git-branch', panel: 'users', other: 'sparkles' }
 /** Which kind of conversation it is, from its action or title. */
 function actionKind(t: CodeThread): ActionKind {
+  if (t.panel) return 'panel'
   const a = `${t.action || ''} ${t.title}`.toLowerCase()
   return a.includes('fork') ? 'fork' : a.includes('investigat') ? 'investigate' : a.includes('fix') ? 'fix' : a.includes('chat') ? 'chat' : 'other'
 }
@@ -101,7 +110,31 @@ export function useCodeStart(issue: IssueDetail, onStarted: () => void) {
   return { start, busy }
 }
 
-function useMenu(start: (a: Action, worktree?: boolean) => void, withNote: () => void, breakdown?: () => void): MenuItem[] {
+/** Puts the issue to a panel of models and shows it in the panel beside the issue, else a new tab. */
+export function usePanelStart(issue: IssueDetail, onStarted: () => void) {
+  const { toast } = useToast()
+  const panel = useContext(CodePanelContext)
+  const [busy, setBusy] = useState(false)
+  const think = async (kind: PanelKind, note = '', code = true) => {
+    const tab = panel ? null : window.open('about:blank', '_blank')
+    setBusy(true)
+    try {
+      const r = await api.post<{ url: string; panel_id: string; title: string }>(`${V1}/issues/${issue.id}/panel`, { kind, note, code })
+      const label = PANELS.find(k => k.id === kind)?.label || 'Panel'
+      if (panel) panel.open(r.url, `${issue.identifier} · ${label === 'Plan it' ? 'Plan' : label}`)
+      else if (tab) { tab.opener = null; tab.location.href = r.url } else window.open(r.url, '_blank', 'noopener')
+      onStarted()
+    } catch (e) {
+      tab?.close()
+      toast(errMsg(e), 'err')
+    } finally { setBusy(false) }
+  }
+  return { think, busy }
+}
+
+/** Code with Pocket AI, then Think it through (a panel of models), then Plan. */
+function useMenu(start: (a: Action, worktree?: boolean) => void, withNote: () => void, breakdown?: () => void,
+  think?: (k: PanelKind) => void, thinkNote?: () => void): MenuItem[] {
   return [
     { heading: 'Code with Pocket AI' },
     ...ACTIONS.map(a => ({ label: a.label, icon: a.icon, hint: a.id === 'investigate' ? 'read-only' : undefined, onSelect: () => start(a.id) })),
@@ -109,6 +142,9 @@ function useMenu(start: (a: Action, worktree?: boolean) => void, withNote: () =>
     // (Fix it in a worktree: With a note…)
     { label: 'Chat in a worktree', icon: 'git-branch', hint: 'own branch', onSelect: () => start('chat', true) },
     { label: 'With a note…', icon: 'edit', onSelect: withNote },
+    ...(think ? ['sep' as const, { heading: 'Think it through with a panel' },
+      ...PANELS.map(k => ({ label: k.label, icon: k.icon, hint: k.id === 'plan' ? 'several models' : undefined, onSelect: () => think(k.id) })),
+      ...(thinkNote ? [{ label: 'Panel with a note…', icon: 'edit', onSelect: thinkNote }] : [])] : []),
     ...(breakdown ? ['sep' as const, { heading: 'Plan' }, { label: 'Break down into sub-issues', icon: 'subtasks', hint: 'suggests 5', onSelect: breakdown }] : []),
   ]
 }
@@ -120,11 +156,14 @@ function liveState(list: CodeThread[]): 'running' | 'waiting' | '' {
 
 /** The header button next to favorite / copy / more: shows when a conversation works or waits. */
 export function CodeButton({ issue, code, onStarted, breakdown }: { issue: IssueDetail; code: IssueCode; onStarted: () => void; breakdown?: () => void }) {
-  const { start, busy } = useCodeStart(issue, onStarted)
+  const { start, busy: starting } = useCodeStart(issue, onStarted)
+  const { think, busy: thinking } = usePanelStart(issue, onStarted)
+  const busy = starting || thinking
   const panel = useContext(CodePanelContext)
   const [at, setAt] = useState<Anchor | null>(null)
   const [note, setNote] = useState(false)
-  const items = useMenu((a, wt) => start(a, '', wt), () => setNote(true), breakdown)
+  const [panelNote, setPanelNote] = useState(false)
+  const items = useMenu((a, wt) => start(a, '', wt), () => setNote(true), breakdown, k => think(k), () => setPanelNote(true))
   const live = liveState(code.list)
   const first = code.list.find(t => t.status === live)
   const label = live === 'running' ? 'Working…' : live === 'waiting' ? 'Waiting for you' : 'Code'
@@ -139,16 +178,20 @@ export function CodeButton({ issue, code, onStarted, breakdown }: { issue: Issue
       </button>
       {at && <Menu anchor={at} items={items} width={240} align="right" onClose={() => setAt(null)} />}
       {note && <NoteDialog onClose={() => setNote(false)} onStart={(a, n, wt) => { setNote(false); start(a, n, wt) }} />}
+      {panelNote && <PanelDialog onClose={() => setPanelNote(false)} onStart={(k, n, c) => { setPanelNote(false); think(k, n, c) }} />}
     </>
   )
 }
 
 /** The side panel: start one (the conversations themselves are listed on the issue). */
 export function CodeSide({ issue, code, onStarted }: { issue: IssueDetail; code: IssueCode; onStarted: () => void }) {
-  const { start, busy } = useCodeStart(issue, onStarted)
+  const { start, busy: starting } = useCodeStart(issue, onStarted)
+  const { think, busy: thinking } = usePanelStart(issue, onStarted)
+  const busy = starting || thinking
   const [at, setAt] = useState<Anchor | null>(null)
   const [note, setNote] = useState(false)
-  const items = useMenu((a, wt) => start(a, '', wt), () => setNote(true))
+  const [panelNote, setPanelNote] = useState(false)
+  const items = useMenu((a, wt) => start(a, '', wt), () => setNote(true), undefined, k => think(k), () => setPanelNote(true))
   return (
     <div className="ip-side-sec ip-side-actions">
       <h4><Icon name="sparkles" size={13} />Pocket AI</h4>
@@ -156,6 +199,7 @@ export function CodeSide({ issue, code, onStarted }: { issue: IssueDetail; code:
         <Icon name="code" size={15} />Code with Pocket AI…</button>
       {at && <Menu anchor={at} items={items} width={240} onClose={() => setAt(null)} />}
       {note && <NoteDialog onClose={() => setNote(false)} onStart={(a, n, wt) => { setNote(false); start(a, n, wt) }} />}
+      {panelNote && <PanelDialog onClose={() => setPanelNote(false)} onStart={(k, n, c) => { setPanelNote(false); think(k, n, c) }} />}
     </div>
   )
 }
@@ -186,7 +230,8 @@ export function CodeConversations({ issue, code, openUrls = [] }: { issue: Issue
     { label: 'Copy link', icon: 'link', onSelect: () => { navigator.clipboard.writeText(t.url).then(() => toast('Link copied'), () => toast('Could not copy', 'err')) } },
     'sep',
     ...(t.status === 'draft' ? [] : [{ label: 'Remove from issue', icon: 'x', hint: 'stays in Pocket AI', onSelect: () => act(t, 'unlink') }]),
-    { label: t.status === 'draft' ? 'Delete draft' : 'Delete conversation…', icon: 'trash', danger: true, onSelect: () => t.status === 'draft' ? act(t, 'delete') : setDeleting(t) },
+    // a panel is deleted in Pocket AI itself
+    ...(t.panel ? [] : [{ label: t.status === 'draft' ? 'Delete draft' : 'Delete conversation…', icon: 'trash', danger: true, onSelect: () => t.status === 'draft' ? act(t, 'delete') : setDeleting(t) }]),
   ]
   return (
     <section className="ip-sec">
@@ -283,6 +328,35 @@ function NoteDialog({ onClose, onStart }: { onClose: () => void; onStart: (a: Ac
   )
 }
 
+/** A panel with a note: which way to think it through, what to add, whether they may look at the code. */
+function PanelDialog({ onClose, onStart }: { onClose: () => void; onStart: (k: PanelKind, note: string, code: boolean) => void }) {
+  const [kind, setKind] = useState<PanelKind>('plan')
+  const [text, setText] = useState('')
+  const [code, setCode] = useState(true)
+  return (
+    <Modal title="Think it through with a panel" onClose={onClose} size="sm" footer={<>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" onClick={() => onStart(kind, text.trim(), code)}><Icon name="users" size={14} />Start the panel</button>
+    </>}>
+      <div className="stack">
+        <p className="muted small" style={{ margin: 0 }}>Your default models in Pocket AI read the issue, answer alone, see each other's answers without names, and one writes the outcome.</p>
+        <div className="code-actions" role="radiogroup" aria-label="How to think it through">
+          {PANELS.map(k => (
+            <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} className={`code-action ${kind === k.id ? 'on' : ''}`} onClick={() => setKind(k.id)}>
+              <Icon name={k.icon} size={15} /><span><b>{k.label}</b><small>{k.hint}</small></span>
+            </button>
+          ))}
+        </div>
+        <textarea autoFocus value={text} onChange={e => setText(e.target.value)} rows={4} placeholder="Anything to add, e.g. “keep it to one release” or “compare with doing it in Core”" />
+        <label className="row small code-wt" title="The models on the code folder's machine read it; nothing is changed">
+          <input type="checkbox" checked={code} onChange={e => setCode(e.target.checked)} />
+          <Icon name="code" size={14} />Let them look at the code folder<span className="faint xsmall">read only</span>
+        </label>
+      </div>
+    </Modal>
+  )
+}
+
 export function embedURL(u: string, send: boolean) {
   const x = new URL(u, location.href)
   x.searchParams.set('embed', '1')
@@ -301,16 +375,19 @@ const draftOf = (u: string) => { try { return new URL(u, location.href).searchPa
 /** + beside the panel's tabs: start a conversation about the issue, or bring back one of its
  *  conversations that has no tab yet. */
 export function NewTabButton({ issue, code, openUrls, onStarted }: { issue: IssueDetail; code: IssueCode; openUrls: string[]; onStarted: () => void }) {
-  const { start, busy } = useCodeStart(issue, onStarted)
+  const { start, busy: starting } = useCodeStart(issue, onStarted)
+  const { think, busy: thinking } = usePanelStart(issue, onStarted)
+  const busy = starting || thinking
   const panel = useContext(CodePanelContext)
   const [at, setAt] = useState<Anchor | null>(null)
   const [note, setNote] = useState(false)
-  const base = useMenu((a, wt) => start(a, '', wt), () => setNote(true))
+  const [panelNote, setPanelNote] = useState(false)
+  const base = useMenu((a, wt) => start(a, '', wt), () => setNote(true), undefined, k => think(k), () => setPanelNote(true))
   const closed = visible(code.list).filter(t => !openUrls.some(o => sameConversation(o, t.url)))
   const items: MenuItem[] = [
     ...base,
     ...(closed.length && panel ? ['sep' as const, { heading: 'Open a conversation' }, ...closed.slice(0, 8).map(t => ({
-      label: t.title.replace(`${issue.identifier} · `, '') || t.action || 'Pocket AI', icon: 'sparkles', hint: (STATUS[t.status] || { label: t.status }).label,
+      label: t.panel ? t.action || 'Panel' : t.title.replace(`${issue.identifier} · `, '') || t.action || 'Pocket AI', icon: t.panel ? 'users' : 'sparkles', hint: (STATUS[t.status] || { label: t.status }).label,
       onSelect: () => panel.open(t.url, `${issue.identifier} · ${t.action || 'Pocket AI'}`),
     }))] : []),
   ]
@@ -319,6 +396,7 @@ export function NewTabButton({ issue, code, openUrls, onStarted }: { issue: Issu
       <button type="button" className="btn ghost icon-only xs dock-new" disabled={busy} onClick={e => setAt(rectOf(e.currentTarget))} aria-label="New tab" title="New conversation"><Icon name="plus" size={15} /></button>
       {at && <Menu anchor={at} items={items} width={260} onClose={() => setAt(null)} />}
       {note && <NoteDialog onClose={() => setNote(false)} onStart={(a, n, wt) => { setNote(false); start(a, n, wt) }} />}
+      {panelNote && <PanelDialog onClose={() => setPanelNote(false)} onStart={(k, n, c) => { setPanelNote(false); think(k, n, c) }} />}
     </>
   )
 }

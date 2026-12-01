@@ -186,7 +186,7 @@ func (s *Server) handleRemoteIssueCode(w http.ResponseWriter, r *http.Request) {
 			wts[i].URL = sb.public + wts[i].URL
 		}
 	}
-	out["threads"], out["worktrees"], out["connected"] = list, wts, true
+	out["threads"], out["worktrees"], out["connected"] = withPanels(list, s.remotePanelRows(ctx, rem, ident)), wts, true
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -372,12 +372,19 @@ func (s *Server) remoteConversationAction(w http.ResponseWriter, r *http.Request
 		s.fail(w, err, "issue")
 		return
 	}
+	draft := chi.URLParam(r, "draft")
+	if strings.HasPrefix(draft, panelPrefix) { // a panel: only its record here goes
+		if th, err := s.store.FindRemoteThread(ctx, rem.ID, ident, draft); err == nil {
+			_ = s.store.DeleteRemoteThread(ctx, th.ID)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	sb, err := s.aiSibling(ctx)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	draft := chi.URLParam(r, "draft")
 	if err := sb.call(ctx, method, "/api/v1/link/threads/"+url.PathEscape(draft)+suffix, nil, nil); err != nil {
 		writeErr(w, http.StatusBadGateway, "Pocket AI: "+err.Error())
 		return

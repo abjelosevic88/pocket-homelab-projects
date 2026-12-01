@@ -44,6 +44,7 @@ func (s *Server) codeRoutes(r chi.Router) {
 	r.Post("/issues/{ref}/code", s.handleStartCode)
 	r.Post("/issues/{ref}/code/{draft}/unlink", s.handleCodeUnlink)
 	r.Delete("/issues/{ref}/code/{draft}", s.handleCodeDelete)
+	r.Post("/issues/{ref}/panel", s.handleStartIssuePanel)
 }
 
 var aiApp, _ = pocketApp("ai")
@@ -485,6 +486,8 @@ type codeThread struct {
 	// Worktree: the branch of the git worktree it works in ("" = the code folder itself)
 	Worktree   string `json:"worktree,omitempty"`
 	WorktreeID int64  `json:"worktree_id,omitempty"`
+	// Panel: a panel of the person's models on the issue (issue_panels.go), not a conversation
+	Panel bool `json:"panel,omitempty"`
 }
 
 // codeWorktree is a git worktree of the issue in Pocket AI: one its
@@ -569,7 +572,7 @@ func (s *Server) handleIssueCode(w http.ResponseWriter, r *http.Request) {
 			wts[i].URL = sb.public + wts[i].URL
 		}
 	}
-	out["threads"], out["worktrees"], out["connected"] = list, wts, true
+	out["threads"], out["worktrees"], out["connected"] = withPanels(list, s.issuePanelRows(ctx, is, me(r))), wts, true
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -928,47 +931,7 @@ func buildCodePrompt(action, note string, ci codeIssue, tai *store.TeamAI, workt
 	if n := strings.TrimSpace(note); n != "" {
 		b.WriteString(n + "\n\n")
 	}
-	fmt.Fprintf(&b, "## %s: %s\n%s\n\n", ci.Identifier, ci.Title, ci.URL)
-	meta := []string{}
-	for _, kv := range [][2]string{{"Status", ci.Status}, {"Priority", ci.Priority}, {"Project", ci.Project}, {"Labels", strings.Join(ci.Labels, ", ")}} {
-		if kv[1] != "" {
-			meta = append(meta, kv[0]+": "+kv[1])
-		}
-	}
-	b.WriteString(strings.Join(meta, " · ") + "\n\n")
-	if d := strings.TrimSpace(ci.Description); d != "" {
-		b.WriteString("### Description\n" + clip(d, 20000) + "\n\n")
-	}
-	section := func(h string, lines []string) {
-		if len(lines) == 0 {
-			return
-		}
-		b.WriteString("### " + h + "\n")
-		for _, l := range lines {
-			b.WriteString("- " + l + "\n")
-		}
-		b.WriteString("\n")
-	}
-	section("Sub-issues", ci.SubIssues)
-	section("Linked commits and pull requests", ci.Git)
-	var files, left []string
-	for _, f := range ci.Files {
-		if f.Sent {
-			files = append(files, f.Name)
-		} else {
-			left = append(left, f.Name+" ("+firstNonEmpty(f.Why, "not sent")+"; open it on the issue)")
-		}
-	}
-	section("Attached files (sent with this message)", files)
-	section("Attached files not sent", left)
-	section("Links", ci.Links)
-	section("Latest comments", ci.Comments)
-	if len(ci.SharedNotes) > 0 {
-		b.WriteString("### Shared notes (the team's)\n")
-		for _, n := range ci.SharedNotes {
-			b.WriteString("#### " + n.Title + "\n" + clip(strings.TrimSpace(n.Body), 6000) + "\n\n")
-		}
-	}
+	writeIssue(&b, ci, true)
 	text = strings.TrimSpace(b.String())
 
 	var sys strings.Builder
@@ -1009,6 +972,60 @@ func buildCodePrompt(action, note string, ci codeIssue, tai *store.TeamAI, workt
 	return title, text, strings.TrimSpace(sys.String())
 }
 
+// writeIssue is what a prompt says about the issue: its fields, description,
+// sub-issues, git, files, links, latest comments and the team's shared notes.
+// filesSent: the files go along with the message (a panel gets none).
+func writeIssue(b *strings.Builder, ci codeIssue, filesSent bool) {
+	fmt.Fprintf(b, "## %s: %s\n%s\n\n", ci.Identifier, ci.Title, ci.URL)
+	meta := []string{}
+	for _, kv := range [][2]string{{"Status", ci.Status}, {"Priority", ci.Priority}, {"Project", ci.Project}, {"Labels", strings.Join(ci.Labels, ", ")}} {
+		if kv[1] != "" {
+			meta = append(meta, kv[0]+": "+kv[1])
+		}
+	}
+	b.WriteString(strings.Join(meta, " · ") + "\n\n")
+	if d := strings.TrimSpace(ci.Description); d != "" {
+		b.WriteString("### Description\n" + clip(d, 20000) + "\n\n")
+	}
+	section := func(h string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		b.WriteString("### " + h + "\n")
+		for _, l := range lines {
+			b.WriteString("- " + l + "\n")
+		}
+		b.WriteString("\n")
+	}
+	section("Sub-issues", ci.SubIssues)
+	section("Linked commits and pull requests", ci.Git)
+	var files, left []string
+	for _, f := range ci.Files {
+		switch {
+		case !filesSent:
+			left = append(left, f.Name)
+		case f.Sent:
+			files = append(files, f.Name)
+		default:
+			left = append(left, f.Name+" ("+firstNonEmpty(f.Why, "not sent")+"; open it on the issue)")
+		}
+	}
+	if filesSent {
+		section("Attached files (sent with this message)", files)
+		section("Attached files not sent", left)
+	} else {
+		section("Attached files (open them on the issue)", left)
+	}
+	section("Links", ci.Links)
+	section("Latest comments", ci.Comments)
+	if len(ci.SharedNotes) > 0 {
+		b.WriteString("### Shared notes (the team's)\n")
+		for _, n := range ci.SharedNotes {
+			b.WriteString("#### " + n.Title + "\n" + clip(strings.TrimSpace(n.Body), 6000) + "\n\n")
+		}
+	}
+}
+
 func teamKeyOf(ident string) string {
 	if i := strings.LastIndex(ident, "-"); i > 0 {
 		return ident[:i]
@@ -1036,12 +1053,20 @@ func (s *Server) codeConversationAction(w http.ResponseWriter, r *http.Request, 
 		s.fail(w, err, "issue")
 		return
 	}
+	draft := chi.URLParam(r, "draft")
+	// a panel: only its record on the issue goes (it stays in Pocket AI, which deletes it there)
+	if strings.HasPrefix(draft, panelPrefix) {
+		if th, err := s.store.FindThread(ctx, is.ID, me(r), draft); err == nil {
+			_ = s.store.DeleteThread(ctx, th.ID)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	sb, err := s.aiSibling(ctx)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	draft := chi.URLParam(r, "draft")
 	// Pocket AI answers only for the person's own conversations from Projects
 	if err := sb.call(ctx, method, "/api/v1/link/threads/"+url.PathEscape(draft)+suffix, nil, nil); err != nil {
 		writeErr(w, http.StatusBadGateway, "Pocket AI: "+err.Error())

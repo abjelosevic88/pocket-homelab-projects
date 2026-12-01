@@ -38,6 +38,9 @@ type PocketApp struct {
 	Reason      string   `json:"reason"`
 	Description string   `json:"description"`
 	ReadScopes  []string `json:"-"` // enough for looking only (default: Scopes)
+	// Extra: scopes asked for too, for one feature only: the connection works
+	// without them (Pocket AI's panels:write is only for "Think it through").
+	Extra []string `json:"-"`
 }
 
 // reading narrows the app to the scopes for looking only, so lists keep
@@ -71,9 +74,9 @@ var pocketApps = []PocketApp{
 	{ID: "pr-review", Name: "Pocket PR Review", Slug: "pr-review", Scopes: []string{"prs:read", "prs:write"}, ReadScopes: []string{"prs:read"},
 		Reason:      "Open an issue's pull request as a guided walkthrough and show how far its review got",
 		Description: "\"Walkthrough\" on a pull request linked to an issue opens it in Pocket PR Review, with the changes in the order to read them; the row shows how far your review got."},
-	{ID: "ai", Name: "Pocket AI", Slug: "ai", Scopes: []string{"threads:write"},
-		Reason:      "Prepare Claude Code / Codex conversations about issues in the team's code folder",
-		Description: "\"Code with Pocket AI\" on an issue opens Pocket AI with the issue, the team's instructions and memory ready; you read the prompt and press send."},
+	{ID: "ai", Name: "Pocket AI", Slug: "ai", Scopes: []string{"threads:write"}, Extra: []string{"panels:write"},
+		Reason:      "Prepare Claude Code / Codex conversations about issues in the team's code folder, and put an issue to a panel of your models to plan it or brainstorm on it",
+		Description: "\"Code with Pocket AI\" on an issue opens Pocket AI with the issue, the team's instructions and memory ready; you read the prompt and press send. \"Think it through\" puts the issue to a panel of your models (a plan, a brainstorm, a council), which you read beside the issue."},
 }
 
 func pocketApp(id string) (PocketApp, bool) {
@@ -88,7 +91,7 @@ func pocketApp(id string) (PocketApp, bool) {
 func appUses() []core.Use {
 	var out []core.Use
 	for _, a := range pocketApps {
-		out = append(out, core.Use{App: a.Slug, Scopes: a.Scopes, Reason: a.Reason})
+		out = append(out, core.Use{App: a.Slug, Scopes: append(append([]string{}, a.Scopes...), a.Extra...), Reason: a.Reason})
 	}
 	return out
 }

@@ -183,6 +183,24 @@ func (s *Store) FindRemoteThread(ctx context.Context, remoteID int64, issue, dra
 	return scanRemoteThread(s.DB.QueryRowContext(ctx, `SELECT `+remoteThreadCols+` FROM remote_threads WHERE remote_id = ? AND issue = ? AND draft_id = ?`, remoteID, issue, draftID))
 }
 
+// RemoteIssuePanels lists the panels on a connected issue (draft_id "panel:<id>"), newest first.
+func (s *Store) RemoteIssuePanels(ctx context.Context, remoteID int64, issue string) ([]RemoteThread, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+remoteThreadCols+` FROM remote_threads WHERE remote_id = ? AND issue = ? AND draft_id LIKE 'panel:%' ORDER BY created_at DESC, id DESC`, remoteID, issue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RemoteThread{}
+	for rows.Next() {
+		t, err := scanRemoteThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
 // DeleteRemoteThread takes a conversation off its issue.
 func (s *Store) DeleteRemoteThread(ctx context.Context, id int64) error {
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM remote_threads WHERE id = ?`, id)
