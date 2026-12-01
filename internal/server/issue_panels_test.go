@@ -82,6 +82,10 @@ func TestIssuePanels(t *testing.T) {
 		!strings.Contains(q, "Write a plan to get WEB-1 (Faster sync) done") || !strings.Contains(q, "Keep it to one release.") {
 		t.Fatalf("plan panel: %+v", p)
 	}
+	if p["ref"] != "WEB-1" || p["ref_url"] != "https://projects.example/issue/WEB-1" || !strings.Contains(p["system"].(string), "Started from a panel") ||
+		!strings.Contains(p["system"].(string), `workspace "projects.example"`) {
+		t.Fatalf("issue link: ref %v url %v system %v", p["ref"], p["ref_url"], p["system"])
+	}
 	for _, want := range []string{"WEB-1: Faster sync", "Sync takes a minute on big boards.", "Mostly the first load."} {
 		if !strings.Contains(m, want) {
 			t.Fatalf("material misses %q:\n%s", want, m)

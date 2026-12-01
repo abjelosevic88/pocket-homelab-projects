@@ -78,7 +78,8 @@ type linkedPanel struct {
 }
 
 // startIssuePanel puts the issue to a panel and returns it with its address.
-func (s *Server) startIssuePanel(ctx context.Context, in issuePanelIn, k issuePanelKind, ci codeIssue, hostID int64) (*linkedPanel, error) {
+func (s *Server) startIssuePanel(ctx context.Context, in issuePanelIn, k issuePanelKind, ci codeIssue, tai *store.TeamAI, ref string) (*linkedPanel, error) {
+	hostID := tai.HostID
 	sb, err := s.panelSibling(ctx)
 	if err != nil {
 		return nil, err
@@ -99,7 +100,10 @@ func (s *Server) startIssuePanel(ctx context.Context, in issuePanelIn, k issuePa
 	}
 	// a draft: the person looks it over in Pocket AI's New panel sheet (question, background,
 	// who takes part, on which machine) and starts it there
-	body := map[string]any{"kind": k.Kind, "question": question, "material": strings.TrimSpace(b.String()), "title": title, "draft": true}
+	body := map[string]any{"kind": k.Kind, "question": question, "material": strings.TrimSpace(b.String()), "title": title, "draft": true,
+		// what comes of it (Implement a phase, Continue with this) is the issue's: listed with its
+		// conversations, with the team's context like Code with Pocket AI
+		"ref": ref, "ref_url": ci.URL, "ref_label": ci.Identifier + " " + ci.Title, "system": panelSystem(ci, tai)}
 	if look {
 		body["cwd"] = ci.Cwd
 		if hostID != 0 {
@@ -158,7 +162,7 @@ func (s *Server) handleStartIssuePanel(w http.ResponseWriter, r *http.Request) {
 	}
 	cwd := s.codeCwd(ctx, tai, own, is.ProjectID) // "" = no code to look at: the panel reads the issue only
 	ci := s.codeIssueOf(r, a, is, team.Name, cwd)
-	p, err := s.startIssuePanel(ctx, in, k, ci, tai.HostID)
+	p, err := s.startIssuePanel(ctx, in, k, ci, tai, is.Identifier)
 	if err != nil {
 		writeErr(w, panelErrCode(err), err.Error())
 		return
@@ -195,7 +199,7 @@ func (s *Server) handleRemoteStartIssuePanel(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ci := s.remoteCodeIssue(r, rem, ri, tai.Cwd)
-	p, err := s.startIssuePanel(ctx, in, k, ci, tai.HostID)
+	p, err := s.startIssuePanel(ctx, in, k, ci, tai, remoteRef(rem, ri.Identifier))
 	if err != nil {
 		writeErr(w, panelErrCode(err), err.Error())
 		return
@@ -330,4 +334,15 @@ func panelErrCode(err error) int {
 		return http.StatusBadRequest
 	}
 	return http.StatusBadGateway
+}
+
+// panelSystem is the hidden context of the conversations started from an
+// issue's panel: the team's, as for Code with Pocket AI, and the branch to work on.
+func panelSystem(ci codeIssue, tai *store.TeamAI) string {
+	_, _, system := buildCodePrompt("chat", "", ci, tai, false, nil)
+	branch := ci.Branch
+	if !tai.LinkRefs {
+		branch = "a new branch with a short descriptive name"
+	}
+	return system + "\n\n## Started from a panel\nThis conversation was started from a panel of models about the issue (a plan, a review or ideas). Before you change code for it, switch to a branch for it (create it if needed): " + branch + ". Do not push unless the person asks."
 }
