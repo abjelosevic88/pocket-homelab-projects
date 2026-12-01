@@ -346,3 +346,17 @@ func panelSystem(ci codeIssue, tai *store.TeamAI) string {
 	}
 	return system + "\n\n## Started from a panel\nThis conversation was started from a panel of models about the issue (a plan, a review or ideas). Before you change code for it, switch to a branch for it (create it if needed): " + branch + ". Do not push unless the person asks."
 }
+
+// deleteLinkedPanel throws a panel (or the draft of one) away in Pocket AI;
+// one already gone there is fine.
+func (s *Server) deleteLinkedPanel(ctx context.Context, draftID string) error {
+	sb, err := s.panelSibling(ctx)
+	if err != nil {
+		return err
+	}
+	err = sb.call(ctx, http.MethodDelete, "/api/v1/link/panels/"+url.PathEscape(strings.TrimPrefix(draftID, panelPrefix)), nil, nil)
+	if err != nil && !strings.Contains(err.Error(), " 404 ") {
+		return fmt.Errorf("Pocket AI: %w", err)
+	}
+	return nil
+}

@@ -379,7 +379,13 @@ func (s *Server) remoteConversationAction(w http.ResponseWriter, r *http.Request
 	if d, err := url.PathUnescape(draft); err == nil { // chi hands over the raw segment: "panel%3A…"
 		draft = d
 	}
-	if strings.HasPrefix(draft, panelPrefix) { // a panel: only its record here goes
+	if strings.HasPrefix(draft, panelPrefix) { // a panel: its record here goes (Delete: in Pocket AI too)
+		if method == http.MethodDelete {
+			if err := s.deleteLinkedPanel(ctx, draft); err != nil {
+				writeErr(w, http.StatusBadGateway, err.Error())
+				return
+			}
+		}
 		if th, err := s.store.FindRemoteThread(ctx, rem.ID, ident, draft); err == nil {
 			_ = s.store.DeleteRemoteThread(ctx, th.ID)
 		}

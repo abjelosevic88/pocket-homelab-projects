@@ -1061,8 +1061,14 @@ func (s *Server) codeConversationAction(w http.ResponseWriter, r *http.Request, 
 	if d, err := url.PathUnescape(draft); err == nil { // chi hands over the raw segment: "panel%3A…"
 		draft = d
 	}
-	// a panel: only its record on the issue goes (it stays in Pocket AI, which deletes it there)
+	// a panel: Remove from issue drops the record only, Delete throws it away in Pocket AI too
 	if strings.HasPrefix(draft, panelPrefix) {
+		if method == http.MethodDelete {
+			if err := s.deleteLinkedPanel(ctx, draft); err != nil {
+				writeErr(w, http.StatusBadGateway, err.Error())
+				return
+			}
+		}
 		if th, err := s.store.FindThread(ctx, is.ID, me(r), draft); err == nil {
 			_ = s.store.DeleteThread(ctx, th.ID)
 		}

@@ -18,6 +18,7 @@ type fakePanels struct {
 	status  string
 	gone    bool
 	asked   int
+	deleted int
 }
 
 func (f *fakePanels) server(t *testing.T) *httptest.Server {
@@ -32,6 +33,9 @@ func (f *fakePanels) server(t *testing.T) *httptest.Server {
 			f.started = append(f.started, body)
 			w.WriteHeader(201)
 			json.NewEncoder(w).Encode(map[string]any{"id": "p1", "kind": body["kind"], "title": body["title"], "status": "draft", "url": "/panels?draft=p1"})
+		case r.Method == "DELETE" && r.URL.Path == "/api/v1/link/panels/p1":
+			f.deleted++
+			w.WriteHeader(204)
 		case r.Method == "GET" && r.URL.Path == "/api/v1/link/panels/p1":
 			f.asked++
 			if f.gone {
@@ -147,6 +151,14 @@ func TestIssuePanels(t *testing.T) {
 	alex.do("GET", "/api/v1/issues/WEB-1/code", nil, 200, &codes)
 	if len(codes.Threads) != 0 {
 		t.Fatalf("after unlink: %+v", codes.Threads)
+	}
+
+	// Delete throws it away in Pocket AI too
+	alex.do("POST", "/api/v1/issues/WEB-1/panel", map[string]any{"kind": "plan"}, 201, nil)
+	alex.do("DELETE", "/api/v1/issues/WEB-1/code/panel%3Ap1", nil, 204, nil)
+	alex.do("GET", "/api/v1/issues/WEB-1/code", nil, 200, &codes)
+	if ai.deleted != 1 || len(codes.Threads) != 0 {
+		t.Fatalf("after delete: %d deleted, %+v", ai.deleted, codes.Threads)
 	}
 
 	// one deleted in Pocket AI drops off

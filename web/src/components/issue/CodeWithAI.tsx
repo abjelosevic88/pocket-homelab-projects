@@ -221,7 +221,7 @@ export function CodeConversations({ issue, code, openUrls = [] }: { issue: Issue
       else await api.del(`${V1}/issues/${issue.id}/code/${encodeURIComponent(t.draft_id)}`)
       // the docked panel showing it closes with it
       if (panel && shown(t.url)) panel.close?.(t.url)
-      toast(how === 'unlink' ? 'Removed from the issue — it stays in Pocket AI' : t.status === 'draft' ? 'Draft deleted' : 'Conversation deleted')
+      toast(how === 'unlink' ? 'Removed from the issue — it stays in Pocket AI' : t.status === 'draft' ? (t.panel ? 'Panel deleted' : 'Draft deleted') : t.panel ? 'Panel deleted' : 'Conversation deleted')
       code.reload()
     } catch (e) { toast(errMsg(e), 'err') }
   }
@@ -231,8 +231,8 @@ export function CodeConversations({ issue, code, openUrls = [] }: { issue: Issue
     { label: 'Copy link', icon: 'link', onSelect: () => { navigator.clipboard.writeText(t.url).then(() => toast('Link copied'), () => toast('Could not copy', 'err')) } },
     'sep',
     ...(t.status === 'draft' ? [] : [{ label: 'Remove from issue', icon: 'x', hint: 'stays in Pocket AI', onSelect: () => act(t, 'unlink') }]),
-    // a panel is deleted in Pocket AI itself
-    ...(t.panel ? [] : [{ label: t.status === 'draft' ? 'Delete draft' : 'Delete conversation…', icon: 'trash', danger: true, onSelect: () => t.status === 'draft' ? act(t, 'delete') : setDeleting(t) }]),
+    { label: t.status === 'draft' ? (t.panel ? 'Delete' : 'Delete draft') : t.panel ? 'Delete panel…' : 'Delete conversation…', icon: 'trash', danger: true,
+      hint: t.panel && t.status === 'draft' ? 'not started' : undefined, onSelect: () => t.status === 'draft' ? act(t, 'delete') : setDeleting(t) },
   ]
   return (
     <section className="ip-sec">
@@ -263,8 +263,10 @@ export function CodeConversations({ issue, code, openUrls = [] }: { issue: Issue
       </div>}
       {code.worktrees.length > 0 && <Worktrees list={code.worktrees} />}
       {menu && <Menu items={items(menu.t)} anchor={menu.anchor} onClose={() => setMenu(null)} width={240} />}
-      {deleting && <Confirm title="Delete this conversation?" confirmLabel="Delete"
-        message={<>“{deleting.title}” is deleted in Pocket AI with everything said in it{deleting.status === 'running' || deleting.status === 'waiting' ? '; the agent working in it stops' : ''}. Commits and files it already changed in the code stay as they are.</>}
+      {deleting && <Confirm title={deleting.panel ? 'Delete this panel?' : 'Delete this conversation?'} confirmLabel={deleting.panel && deleting.status === 'running' ? 'Stop and delete' : 'Delete'}
+        message={deleting.panel
+          ? <>“{deleting.action || 'The panel'}” is deleted in Pocket AI with every answer and its participants' conversations{deleting.status === 'running' ? '; the models still working stop' : ''}. Conversations you started from it (Implement, Continue) stay.</>
+          : <>“{deleting.title}” is deleted in Pocket AI with everything said in it{deleting.status === 'running' || deleting.status === 'waiting' ? '; the agent working in it stops' : ''}. Commits and files it already changed in the code stay as they are.</>}
         onCancel={() => setDeleting(null)} onConfirm={() => { const t = deleting; setDeleting(null); act(t, 'delete') }} />}
     </section>
   )
