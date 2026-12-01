@@ -20,6 +20,7 @@ var linkOffers = []core.Offer{
 	{Scope: "projects:write", Name: "Create issues and projects", Description: "Create issues, projects (Pocket Forms' \"Start a project\" from a client's brief) and comments, post project updates, link pull requests to issues and add facts to a team's AI memory; change only the issues that app created itself."},
 	{Scope: "worklog:read", Name: "See time logged on issues", Description: "Read the time you logged on issues (issue, date, length; never your notes) and pick an issue to track time for (Pocket Time)."},
 	{Scope: "worklog:write", Name: "Log time on issues", Description: "Log time you tracked elsewhere on an issue (Pocket Time writes a finished timer back); change or remove only the time that app logged itself."},
+	records.Offer(),
 }
 
 // portable is what Pocket Move may copy out and bring in for a person
@@ -81,7 +82,7 @@ var linkRoutes = []linkRoute{
 var errLinkScope = errors.New("outside the link's scope")
 
 func linkAllows(scopes []string, r *http.Request) bool {
-	if portable.LinkAllows(scopes, r) || capabilities.LinkAllows(scopes, r) {
+	if portable.LinkAllows(scopes, r) || capabilities.LinkAllows(scopes, r) || records.LinkAllows(scopes, r) {
 		return true
 	}
 	path := r.URL.Path

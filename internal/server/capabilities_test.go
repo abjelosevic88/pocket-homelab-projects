@@ -877,8 +877,9 @@ func TestManifestOffersCapabilities(t *testing.T) {
 			t.Errorf("no offer for %s: %v", sc, offered)
 		}
 	}
+	// pocket:records is the app's own offer (records.go): Register does not add it
 	for _, o := range linkOffers {
-		if strings.HasPrefix(o.Scope, "pocket:") {
+		if strings.HasPrefix(o.Scope, "pocket:") && o.Scope != core.ScopeRecords {
 			t.Errorf("the app's own offers name %s", o.Scope)
 		}
 	}
