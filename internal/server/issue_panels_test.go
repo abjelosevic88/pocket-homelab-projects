@@ -31,7 +31,7 @@ func (f *fakePanels) server(t *testing.T) *httptest.Server {
 			json.NewDecoder(r.Body).Decode(&body)
 			f.started = append(f.started, body)
 			w.WriteHeader(201)
-			json.NewEncoder(w).Encode(map[string]any{"id": "p1", "kind": body["kind"], "title": body["title"], "status": "running", "url": "/panels/p1"})
+			json.NewEncoder(w).Encode(map[string]any{"id": "p1", "kind": body["kind"], "title": body["title"], "status": "draft", "url": "/panels?draft=p1"})
 		case r.Method == "GET" && r.URL.Path == "/api/v1/link/panels/p1":
 			f.asked++
 			if f.gone {
@@ -39,7 +39,11 @@ func (f *fakePanels) server(t *testing.T) *httptest.Server {
 				w.Write([]byte(`{"error":"not found"}`))
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"id": "p1", "status": f.status, "url": "/panels/p1"})
+			u := "/panels/p1"
+			if f.status == "draft" {
+				u = "/panels?draft=p1"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": "p1", "status": f.status, "url": u})
 		case r.Method == "GET" && (r.URL.Path == "/api/v1/link/threads" || r.URL.Path == "/api/v1/link/worktrees"):
 			w.Write([]byte(`[]`))
 		default:
@@ -69,7 +73,7 @@ func TestIssuePanels(t *testing.T) {
 	// no code folder: the panel reads the issue only
 	var started struct{ URL, PanelID, Title string }
 	alex.do("POST", "/api/v1/issues/WEB-1/panel", map[string]any{"kind": "plan", "note": "Keep it to one release."}, 201, &started)
-	if started.URL != srv.URL+"/panels/p1" {
+	if started.URL != srv.URL+"/panels?draft=p1" || ai.started[0]["draft"] != true {
 		t.Fatalf("started: %+v", started)
 	}
 	p := ai.started[0]
@@ -105,6 +109,17 @@ func TestIssuePanels(t *testing.T) {
 		!strings.Contains(p["question"].(string), "pull request(s) in the material implement WEB-1") {
 		t.Fatalf("review panel: %+v", p)
 	}
+
+	// a draft until the person starts it in Pocket AI
+	ai.status = "draft"
+	var drafts struct {
+		Threads []codeThread `json:"threads"`
+	}
+	alex.do("GET", "/api/v1/issues/WEB-1/code", nil, 200, &drafts)
+	if len(drafts.Threads) != 1 || drafts.Threads[0].Status != "draft" {
+		t.Fatalf("draft: %+v", drafts.Threads)
+	}
+	ai.status = "running"
 
 	// listed with the conversations while it runs, then as done without asking again
 	var codes struct {

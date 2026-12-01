@@ -97,7 +97,9 @@ func (s *Server) startIssuePanel(ctx context.Context, in issuePanelIn, k issuePa
 	if r := []rune(title); len(r) > 140 {
 		title = string(r[:139]) + "…"
 	}
-	body := map[string]any{"kind": k.Kind, "question": question, "material": strings.TrimSpace(b.String()), "title": title}
+	// a draft: the person looks it over in Pocket AI's New panel sheet (question, background,
+	// who takes part, on which machine) and starts it there
+	body := map[string]any{"kind": k.Kind, "question": question, "material": strings.TrimSpace(b.String()), "title": title, "draft": true}
 	if look {
 		body["cwd"] = ci.Cwd
 		if hostID != 0 {
@@ -115,7 +117,8 @@ func (s *Server) startIssuePanel(ctx context.Context, in issuePanelIn, k issuePa
 		body["prs"] = prs
 	}
 	var p linkedPanel
-	if err := sb.call(ctx, http.MethodPost, "/api/v1/link/panels", body, &p); err != nil {
+	// reading pull requests on the code's machine takes a while
+	if err := sb.callWith(ctx, slowSiblingHTTP, http.MethodPost, "/api/v1/link/panels", body, &p); err != nil {
 		return nil, fmt.Errorf("Pocket AI: %w", err)
 	}
 	if p.URL != "" && !strings.HasPrefix(p.URL, "http") {
@@ -161,7 +164,7 @@ func (s *Server) handleStartIssuePanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.store.SaveThread(ctx, &store.IssueThread{IssueID: is.ID, UserID: me(r), DraftID: panelPrefix + p.ID, Action: "Panel · " + k.Label,
-		Cwd: panelCwd(ci.Cwd, in), URL: p.URL, State: "running"})
+		Cwd: panelCwd(ci.Cwd, in), URL: p.URL, State: firstNonEmpty(panelStatus(p.Status), "draft")})
 	writeJSON(w, http.StatusCreated, map[string]any{"url": p.URL, "panel_id": p.ID, "title": p.Title})
 }
 
@@ -198,7 +201,7 @@ func (s *Server) handleRemoteStartIssuePanel(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	_ = s.store.SaveRemoteThread(ctx, &store.RemoteThread{RemoteID: rem.ID, Issue: ri.Identifier, DraftID: panelPrefix + p.ID, Action: "Panel · " + k.Label,
-		Cwd: panelCwd(ci.Cwd, in), URL: p.URL, State: "running"})
+		Cwd: panelCwd(ci.Cwd, in), URL: p.URL, State: firstNonEmpty(panelStatus(p.Status), "draft")})
 	writeJSON(w, http.StatusCreated, map[string]any{"url": p.URL, "panel_id": p.ID, "title": p.Title})
 }
 
@@ -213,14 +216,14 @@ func panelCwd(cwd string, in issuePanelIn) string {
 // panelRec is an issue's panel record, local or connected.
 type panelRec struct {
 	DraftID, Action, Cwd, URL, State, CreatedAt, UpdatedAt string
-	save                                                   func(state string)
+	save                                                   func(state, url string)
 }
 
 // panelStatus is a panel's state in the conversations' words.
 func panelStatus(status string) string {
 	switch status {
-	case "running":
-		return "running"
+	case "running", "draft":
+		return status
 	case "failed":
 		return "error"
 	case "":
@@ -238,7 +241,7 @@ func (s *Server) panelRows(ctx context.Context, ident string, recs []panelRec) [
 	asked := false
 	for _, rec := range recs {
 		state := rec.State
-		if state == "running" {
+		if state == "running" || state == "draft" { // a draft: until the person starts it in Pocket AI
 			if !asked {
 				sb, _ = s.panelSibling(ctx)
 				asked = true
@@ -249,11 +252,20 @@ func (s *Server) panelRows(ctx context.Context, ident string, recs []panelRec) [
 				switch {
 				case err == nil:
 					state = panelStatus(p.Status)
+					if p.URL != "" { // started: from the draft's link to the panel's own
+						if !strings.HasPrefix(p.URL, "http") {
+							p.URL = sb.public + p.URL
+						}
+						if p.URL != rec.URL && rec.save != nil {
+							rec.URL = p.URL
+							rec.save(state, rec.URL)
+						}
+					}
 				case strings.Contains(err.Error(), " 404 "):
 					state = "deleted"
 				}
 				if state != rec.State && rec.save != nil {
-					rec.save(state)
+					rec.save(state, rec.URL)
 				}
 			}
 		}
@@ -279,7 +291,7 @@ func (s *Server) issuePanelRows(ctx context.Context, is *store.Issue, uid int64)
 	for _, t := range list {
 		t := t
 		recs = append(recs, panelRec{DraftID: t.DraftID, Action: t.Action, Cwd: t.Cwd, URL: t.URL, State: t.State, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
-			save: func(state string) { t.State = state; _ = s.store.SaveThread(ctx, &t) }})
+			save: func(state, url string) { t.State, t.URL = state, url; _ = s.store.SaveThread(ctx, &t) }})
 	}
 	return s.panelRows(ctx, is.Identifier, recs)
 }
@@ -293,7 +305,7 @@ func (s *Server) remotePanelRows(ctx context.Context, rem *store.Remote, ident s
 	for _, t := range list {
 		t := t
 		recs = append(recs, panelRec{DraftID: t.DraftID, Action: t.Action, Cwd: t.Cwd, URL: t.URL, State: t.State, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
-			save: func(state string) { t.State = state; _ = s.store.SaveRemoteThread(ctx, &t) }})
+			save: func(state, url string) { t.State, t.URL = state, url; _ = s.store.SaveRemoteThread(ctx, &t) }})
 	}
 	return s.panelRows(ctx, ident, recs)
 }

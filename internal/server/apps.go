@@ -168,7 +168,14 @@ func (s *Server) siblingFor(ctx context.Context, u *store.User, app PocketApp) (
 
 var siblingHTTP = &http.Client{Timeout: 15 * time.Second}
 
+// slowSiblingHTTP is for the calls that do real work over there (Pocket AI reading pull requests).
+var slowSiblingHTTP = &http.Client{Timeout: 5 * time.Minute}
+
 func (sb *sibling) call(ctx context.Context, method, path string, body, out any) error {
+	return sb.callWith(ctx, siblingHTTP, method, path, body, out)
+}
+
+func (sb *sibling) callWith(ctx context.Context, client *http.Client, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -184,7 +191,7 @@ func (sb *sibling) call(ctx context.Context, method, path string, body, out any)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := siblingHTTP.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return err
 	}
