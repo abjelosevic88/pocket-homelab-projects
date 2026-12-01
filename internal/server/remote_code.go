@@ -334,6 +334,9 @@ func (s *Server) remoteCodeIssue(r *http.Request, rem *store.Remote, ri *remoteI
 			// read from the other instance when the draft is made
 			ci.Files = append(ci.Files, codeFile{Name: firstNonEmpty(a.FileName, a.Title), Mime: a.Mime, Size: a.Size, Att: store.Attachment{ID: a.ID}})
 		case "commit", "pull_request":
+			if a.Kind == "pull_request" && a.URL != "" {
+				ci.PRs = append(ci.PRs, a.URL)
+			}
 			line := strings.ReplaceAll(a.Kind, "_", " ") + ": " + a.Title
 			if a.Subtitle != "" {
 				line += " — " + a.Subtitle
@@ -373,6 +376,9 @@ func (s *Server) remoteConversationAction(w http.ResponseWriter, r *http.Request
 		return
 	}
 	draft := chi.URLParam(r, "draft")
+	if d, err := url.PathUnescape(draft); err == nil { // chi hands over the raw segment: "panel%3A…"
+		draft = d
+	}
 	if strings.HasPrefix(draft, panelPrefix) { // a panel: only its record here goes
 		if th, err := s.store.FindRemoteThread(ctx, rem.ID, ident, draft); err == nil {
 			_ = s.store.DeleteRemoteThread(ctx, th.ID)

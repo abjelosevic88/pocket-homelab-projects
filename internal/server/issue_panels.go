@@ -30,8 +30,10 @@ type issuePanelKind struct {
 }
 
 var issuePanelKinds = map[string]issuePanelKind{
-	"plan": {"ask", "Plan", `Write a plan to get %[1]s done: the approach and why you chose it over the alternatives, the steps in order (each small enough to do and check on its own) with the parts of the code or the system each one touches, how to test it, the risks and open questions, and what is out of scope.`},
+	"plan":       {"ask", "Plan", `Write a plan to get %[1]s done: the approach and why you chose it over the alternatives, the steps in order (each small enough to do and check on its own) with the parts of the code or the system each one touches, how to test it, the risks and open questions, and what is out of scope.`},
 	"brainstorm": {"brainstorm", "Brainstorm", `Ideas for %[1]s: ways to solve or approach it, what it could also cover or leave out, and what could be done differently or better than the issue says.`},
+	// the issue's pull requests: Pocket AI reads them with gh on the code folder's machine
+	"review":  {"review", "PR review", `Review how the pull request(s) in the material implement %[1]s: does the change do what the issue asks (and nothing it should not), is it correct, what is missing (tests, edge cases, error handling, migrations, docs), and what is risky. Point to the file and line for every finding.`},
 	"council": {"council", "Council", `Judge %[1]s and the approach it describes: is it worth doing as described, is the approach right, what are the risks, and what has to change before anyone starts?`},
 }
 
@@ -59,7 +61,7 @@ type issuePanelIn struct {
 func (in *issuePanelIn) check() (issuePanelKind, string) {
 	k, ok := issuePanelKinds[in.Kind]
 	if !ok {
-		return k, "kind is plan, brainstorm or council"
+		return k, "kind is plan, brainstorm, council or review"
 	}
 	if len(in.Note) > 8000 {
 		return k, "keep the note under 8,000 characters"
@@ -101,6 +103,16 @@ func (s *Server) startIssuePanel(ctx context.Context, in issuePanelIn, k issuePa
 		if hostID != 0 {
 			body["host_id"] = hostID
 		}
+	}
+	if in.Kind == "review" {
+		if len(ci.PRs) == 0 {
+			return nil, badRequestErr("Link a pull request to the issue first: the panel reviews its changes")
+		}
+		prs := ci.PRs
+		if len(prs) > 3 { // the newest three
+			prs = prs[len(prs)-3:]
+		}
+		body["prs"] = prs
 	}
 	var p linkedPanel
 	if err := sb.call(ctx, http.MethodPost, "/api/v1/link/panels", body, &p); err != nil {
@@ -145,7 +157,7 @@ func (s *Server) handleStartIssuePanel(w http.ResponseWriter, r *http.Request) {
 	ci := s.codeIssueOf(r, a, is, team.Name, cwd)
 	p, err := s.startIssuePanel(ctx, in, k, ci, tai.HostID)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeErr(w, panelErrCode(err), err.Error())
 		return
 	}
 	_ = s.store.SaveThread(ctx, &store.IssueThread{IssueID: is.ID, UserID: me(r), DraftID: panelPrefix + p.ID, Action: "Panel · " + k.Label,
@@ -182,7 +194,7 @@ func (s *Server) handleRemoteStartIssuePanel(w http.ResponseWriter, r *http.Requ
 	ci := s.remoteCodeIssue(r, rem, ri, tai.Cwd)
 	p, err := s.startIssuePanel(ctx, in, k, ci, tai.HostID)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeErr(w, panelErrCode(err), err.Error())
 		return
 	}
 	_ = s.store.SaveRemoteThread(ctx, &store.RemoteThread{RemoteID: rem.ID, Issue: ri.Identifier, DraftID: panelPrefix + p.ID, Action: "Panel · " + k.Label,
@@ -294,4 +306,16 @@ func withPanels(list, panels []codeThread) []codeThread {
 	out := append(list, panels...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
 	return out
+}
+
+// badRequestErr is a reason the panel cannot start that the person can fix.
+type badRequestErr string
+
+func (e badRequestErr) Error() string { return string(e) }
+
+func panelErrCode(err error) int {
+	if _, ok := err.(badRequestErr); ok {
+		return http.StatusBadRequest
+	}
+	return http.StatusBadGateway
 }

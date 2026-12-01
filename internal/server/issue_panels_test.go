@@ -62,7 +62,7 @@ func TestIssuePanels(t *testing.T) {
 	srv := ai.server(t)
 	connectAI(t, s, alex.user.ID, srv.URL)
 
-	if code, body := alex.raw("POST", "/api/v1/issues/WEB-1/panel", "application/json", []byte(`{"kind":"debate"}`)); code != 400 || !strings.Contains(string(body), "plan, brainstorm or council") {
+	if code, body := alex.raw("POST", "/api/v1/issues/WEB-1/panel", "application/json", []byte(`{"kind":"debate"}`)); code != 400 || !strings.Contains(string(body), "plan, brainstorm, council or review") {
 		t.Fatalf("unknown kind: %d %s", code, body)
 	}
 
@@ -95,6 +95,17 @@ func TestIssuePanels(t *testing.T) {
 		t.Fatalf("brainstorm without code: %+v", p)
 	}
 
+	// a PR review needs a pull request; Pocket AI gets its address to read
+	if code, body := alex.raw("POST", "/api/v1/issues/WEB-1/panel", "application/json", []byte(`{"kind":"review"}`)); code != 400 || !strings.Contains(string(body), "pull request") {
+		t.Fatalf("review without a PR: %d %s", code, body)
+	}
+	alex.do("POST", "/api/v1/issues/WEB-1/pull-requests", map[string]any{"url": "https://github.com/acme/web/pull/12"}, 201, nil)
+	alex.do("POST", "/api/v1/issues/WEB-1/panel", map[string]any{"kind": "review"}, 201, nil)
+	if p := ai.started[3]; p["kind"] != "review" || len(p["prs"].([]any)) != 1 || p["prs"].([]any)[0] != "https://github.com/acme/web/pull/12" ||
+		!strings.Contains(p["question"].(string), "pull request(s) in the material implement WEB-1") {
+		t.Fatalf("review panel: %+v", p)
+	}
+
 	// listed with the conversations while it runs, then as done without asking again
 	var codes struct {
 		Threads []codeThread `json:"threads"`
@@ -113,7 +124,7 @@ func TestIssuePanels(t *testing.T) {
 	}
 
 	// removing it from the issue leaves Pocket AI alone
-	alex.do("POST", "/api/v1/issues/WEB-1/code/panel:p1/unlink", nil, 204, nil)
+	alex.do("POST", "/api/v1/issues/WEB-1/code/panel%3Ap1/unlink", nil, 204, nil) // as the web app sends it
 	alex.do("GET", "/api/v1/issues/WEB-1/code", nil, 200, &codes)
 	if len(codes.Threads) != 0 {
 		t.Fatalf("after unlink: %+v", codes.Threads)

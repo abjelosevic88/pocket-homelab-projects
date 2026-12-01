@@ -640,6 +640,7 @@ type codeIssue struct {
 	Comments                                                               []string // "Name (date): body"
 	Git                                                                    []string // "commit abc123 on branch x: title"
 	Links                                                                  []string // other attachments: "Title — URL"
+	PRs                                                                    []string // pull requests' addresses, oldest first
 	SharedNotes                                                            []store.IssueDoc
 	Remote                                                                 string // the connected instance it lives on ("" = this one)
 	RemoteID                                                               int64  // the person's connection to it
@@ -844,6 +845,9 @@ func (s *Server) codeIssueOf(r *http.Request, a *access, is *store.Issue, team, 
 			ci.Files = append(ci.Files, codeFile{Name: firstNonEmpty(att.FileName, att.Title), Mime: att.Mime, Att: att, Size: att.Size})
 			continue
 		case "commit", "pull_request":
+			if att.Kind == "pull_request" && att.URL != "" {
+				ci.PRs = append(ci.PRs, att.URL)
+			}
 		default:
 			if att.URL != "" {
 				ci.Links = append(ci.Links, strings.TrimSpace(firstNonEmpty(att.Title, att.Kind)+" — "+att.URL))
@@ -1054,6 +1058,9 @@ func (s *Server) codeConversationAction(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	draft := chi.URLParam(r, "draft")
+	if d, err := url.PathUnescape(draft); err == nil { // chi hands over the raw segment: "panel%3A…"
+		draft = d
+	}
 	// a panel: only its record on the issue goes (it stays in Pocket AI, which deletes it there)
 	if strings.HasPrefix(draft, panelPrefix) {
 		if th, err := s.store.FindThread(ctx, is.ID, me(r), draft); err == nil {
