@@ -13,7 +13,7 @@ type IssueThread struct {
 	Cwd       string
 	URL       string
 	State     string
-	NoteURL   string // Explain: the private note that keeps its answer
+	NoteURL   string // unused: Explain kept its answer as a note in 0.60.0 only
 	CreatedAt string
 	UpdatedAt string
 }

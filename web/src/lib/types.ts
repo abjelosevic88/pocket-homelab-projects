@@ -228,7 +228,7 @@ export interface AgentOptions {
 }
 
 /** One Pocket AI conversation about an issue. */
-export interface CodeThread { draft_id: string; thread_id: string; title: string; status: string; action?: string; url: string; created_at: string; updated_at: string; worktree?: string; worktree_id?: number; /** a panel of the person's models, not a conversation */ panel?: boolean; /** Explain: its answer, kept as the person's note */ note_url?: string }
+export interface CodeThread { draft_id: string; thread_id: string; title: string; status: string; action?: string; url: string; created_at: string; updated_at: string; worktree?: string; worktree_id?: number; /** a panel of the person's models, not a conversation */ panel?: boolean }
 /** A git worktree of the issue in Pocket AI: its conversations' own, or a branch named after it. */
 export interface CodeWorktree {
   id: number; branch: string; base: string; repo: string; host?: string; status: 'active' | 'archived'; setup: string; merged_at: string; pr_url: string

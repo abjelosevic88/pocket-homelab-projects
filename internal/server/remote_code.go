@@ -161,28 +161,13 @@ func (s *Server) handleRemoteIssueCode(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []codeThread{}
 	}
-	var info *issueInfo // the issue's title and notes folder, fetched only for an Explain to save
 	for i, t := range list {
 		th, err := s.store.FindRemoteThread(ctx, rem.ID, ident, t.DraftID)
 		if err != nil {
 			continue
 		}
 		list[i].Action = th.Action
-		changed := th.State != t.Status || (t.URL != "" && th.URL != t.URL)
-		if th.Action == codeActions["explain"] && th.NoteURL == "" && t.Status == "idle" {
-			if info == nil {
-				info, _ = s.issueInfoOf(r, needRead)
-			}
-			if info != nil {
-				if u, err := s.explainNote(ctx, sb, t.DraftID, info.Ident, info.Title, info.URL, info.NotesFolder); err != nil {
-					s.log.Warn("explain: note not saved", "issue", ident, "err", err)
-				} else if u != "" {
-					th.NoteURL, changed = u, true
-				}
-			}
-		}
-		list[i].NoteURL = th.NoteURL
-		if changed {
+		if th.State != t.Status || (t.URL != "" && th.URL != t.URL) {
 			th.State = t.Status
 			if t.URL != "" {
 				th.URL = t.URL
@@ -292,7 +277,7 @@ func (s *Server) handleRemoteStartCode(w http.ResponseWriter, r *http.Request) {
 		body["account_id"] = *tai.AccountID
 	}
 	if in.Action == "explain" {
-		body["start"] = true // in the background: no conversation opens, the answer becomes a note
+		body["start"] = true // in the background: no conversation opens, the person reads it from the issue's conversations
 	}
 	var draft struct {
 		ID     string `json:"id"`

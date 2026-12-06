@@ -256,7 +256,7 @@ func TestCodeWithPocketAI(t *testing.T) {
 	alex.do("POST", "/api/v1/issues/WEB-1/code", map[string]any{"action": "explain"}, 201, nil)
 	d = ai.drafts[len(ai.drafts)-1]
 	if et := d["text"].(string); !strings.Contains(et, "Explain WEB-1 to me in plain words") || !strings.Contains(et, "explain-ticket skill") ||
-		!strings.Contains(et, "my private note on the issue") || d["start"] != true || !strings.Contains(et, "Login fails on Safari.") || d["worktree"] != nil {
+		!strings.Contains(et, "I will read it here later") || d["start"] != true || !strings.Contains(et, "Login fails on Safari.") || d["worktree"] != nil {
 		t.Fatalf("explain draft: %+v", d)
 	}
 	if alex.status("POST", "/api/v1/issues/WEB-1/code", map[string]any{"action": "explain", "worktree": true}) != 400 {

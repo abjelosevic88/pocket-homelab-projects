@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 
 	"github.com/abjelosevic88/pocket-homelab-projects/internal/store"
 )
 
-// Explain runs in the background; its answer becomes the person's private note, once.
-func TestExplainBecomesANote(t *testing.T) {
+// Explain runs in the background and stays a conversation on the issue: no note is made.
+func TestExplainRunsInTheBackground(t *testing.T) {
 	s, h := apiServer(t)
 	alex := person(t, s, h, "alex@example.com", "Alex", "admin")
 	var team store.Team
@@ -77,25 +76,11 @@ func TestExplainBecomesANote(t *testing.T) {
 	var codes struct {
 		Threads []codeThread `json:"threads"`
 	}
-	alex.do("GET", "/api/v1/issues/WEB-1/code", nil, 200, &codes)
-	if len(notes) != 0 || len(codes.Threads) != 1 || codes.Threads[0].Action != "Explain" || codes.Threads[0].NoteURL != "" {
-		t.Fatalf("still running: %+v notes %+v", codes.Threads, notes)
-	}
-
 	mu.Lock()
 	status = "idle"
 	mu.Unlock()
 	alex.do("GET", "/api/v1/issues/WEB-1/code", nil, 200, &codes)
-	if len(notes) != 1 || codes.Threads[0].NoteURL != nb.URL+"/note/41" {
-		t.Fatalf("done: %+v notes %+v", codes.Threads, notes)
-	}
-	n := notes[0]
-	if n["title"] != "WEB-1 explained" || !strings.HasPrefix(n["content"], "# WEB-1 in plain words") || !strings.Contains(n["content"], "](") || !strings.Contains(n["content"], "/issue/WEB-1)") {
-		t.Fatalf("note: %+v", n)
-	}
-	// saved once
-	alex.do("GET", "/api/v1/issues/WEB-1/code", nil, 200, &codes)
-	if len(notes) != 1 || codes.Threads[0].NoteURL == "" {
-		t.Fatalf("saved twice: %+v", notes)
+	if len(notes) != 0 || len(codes.Threads) != 1 || codes.Threads[0].Action != "Explain" || codes.Threads[0].Status != "idle" || codes.Threads[0].URL != "https://ai.example/t/t9" {
+		t.Fatalf("finished explain: %+v notes %+v", codes.Threads, notes)
 	}
 }
