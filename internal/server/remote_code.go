@@ -208,10 +208,10 @@ func (s *Server) handleRemoteStartCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if codeActions[in.Action] == "" {
-		writeErr(w, http.StatusBadRequest, "action is investigate, fix or chat")
+		writeErr(w, http.StatusBadRequest, "action is explain, investigate, fix or chat")
 		return
 	}
-	if in.Worktree && in.Action == "investigate" {
+	if in.Worktree && (in.Action == "investigate" || in.Action == "explain") {
 		writeErr(w, http.StatusBadRequest, "investigating reads the code as it is; a worktree is for fixing or chatting")
 		return
 	}

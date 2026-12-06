@@ -14,7 +14,7 @@ import (
 // the top of the first message; the issue itself always follows. Placeholders:
 // {{id}} WEB-12, {{title}}, {{branch}}, {{url}}.
 
-var templateActions = []string{"investigate", "fix", "chat"}
+var templateActions = []string{"explain", "investigate", "fix", "chat"}
 
 const maxTemplate = 8000
 
@@ -39,7 +39,7 @@ func templatesView(own map[string]string, linkRefs bool) map[string]any {
 	return map[string]any{"templates": own, "defaults": templateDefaults(linkRefs), "placeholders": []string{"{{id}}", "{{title}}", "{{branch}}", "{{url}}"}}
 }
 
-// readTemplates takes {investigate, fix, chat}: text, "" = the built-in one.
+// readTemplates takes {explain, investigate, fix, chat}: text, "" = the built-in one.
 func readTemplates(w http.ResponseWriter, r *http.Request) (map[string]string, bool) {
 	var in map[string]*string
 	if err := decode(r, &in); err != nil {
@@ -58,7 +58,7 @@ func readTemplates(w http.ResponseWriter, r *http.Request) (map[string]string, b
 	}
 	for k := range in {
 		if !slices.Contains(templateActions, k) {
-			writeErr(w, http.StatusBadRequest, "templates are for investigate, fix and chat")
+			writeErr(w, http.StatusBadRequest, "templates are for explain, investigate, fix and chat")
 			return nil, false
 		}
 	}

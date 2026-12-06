@@ -630,7 +630,7 @@ const (
 )
 
 // deploy: from the Deploy section, when a branch can't be deployed (conflicts, a failed deploy)
-var codeActions = map[string]string{"investigate": "Investigate", "fix": "Fix it", "chat": "Chat", "deploy": "Fix the deploy"}
+var codeActions = map[string]string{"explain": "Explain", "investigate": "Investigate", "fix": "Fix it", "chat": "Chat", "deploy": "Fix the deploy"}
 
 // codeIssue is everything the prompt says about an issue.
 type codeIssue struct {
@@ -668,11 +668,11 @@ func (s *Server) handleStartCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if codeActions[in.Action] == "" {
-		writeErr(w, http.StatusBadRequest, "action is investigate, fix or chat")
+		writeErr(w, http.StatusBadRequest, "action is explain, investigate, fix or chat")
 		return
 	}
-	if in.Worktree && in.Action == "investigate" {
-		writeErr(w, http.StatusBadRequest, "investigating reads the code as it is; a worktree is for fixing or chatting")
+	if in.Worktree && (in.Action == "investigate" || in.Action == "explain") {
+		writeErr(w, http.StatusBadRequest, "investigating and explaining read the code as it is; a worktree is for fixing or chatting")
 		return
 	}
 	if len(in.Note) > 8000 {
@@ -876,6 +876,11 @@ func (s *Server) codeIssueOf(r *http.Request, a *access, is *store.Issue, team, 
 }
 
 var codeAsk = map[string]string{
+	// for someone seeing the ticket for the first time; the explain-ticket skill has the full recipe
+	"explain": `Explain %[1]s to me in plain words: I am seeing it for the first time. Use the explain-ticket skill if you have it.
+First read what the ticket points at (the code, pull requests and related issues it names) so you can explain it without asking me questions. Do not change any files.
+Then tell me: what it is about in one sentence, my job (decide, build, fix, review, investigate or nothing), what happened as a short story with the ticket's own example, what is already done, the options with what is good and bad about each, your recommendation, the next steps, the questions only someone else can answer and who, and a short list of the ticket's terms in plain words. Short sentences, no jargon left unexplained, under about 300 words before the terms.
+Finally save it as a private note linked to %[1]s (see Notes below), so it shows on the issue page.`,
 	"investigate": `Investigate this issue in the code. Find the code that is relevant to it, explain how it works today and what causes the problem (or what is missing), and propose a concrete plan with the files to change. Do not edit any files yet.
 When you are done, offer to post a short summary as a comment on %[1]s.`,
 	"fix": `Fix this issue. First switch to a branch for it (create it if needed): %[2]s

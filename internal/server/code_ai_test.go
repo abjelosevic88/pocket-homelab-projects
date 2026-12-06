@@ -252,6 +252,16 @@ func TestCodeWithPocketAI(t *testing.T) {
 	if alex.status("POST", "/api/v1/issues/WEB-1/code", map[string]any{"action": "investigate", "worktree": true}) != 400 {
 		t.Fatal("read-only investigation in a worktree accepted")
 	}
+	// Explain: plain words for someone new to the ticket, kept as a private note; no worktree, the team's own mode
+	alex.do("POST", "/api/v1/issues/WEB-1/code", map[string]any{"action": "explain"}, 201, nil)
+	d = ai.drafts[len(ai.drafts)-1]
+	if et := d["text"].(string); !strings.Contains(et, "Explain WEB-1 to me in plain words") || !strings.Contains(et, "explain-ticket skill") ||
+		!strings.Contains(et, "private note linked to WEB-1") || !strings.Contains(et, "Login fails on Safari.") || d["worktree"] != nil {
+		t.Fatalf("explain draft: %+v", d)
+	}
+	if alex.status("POST", "/api/v1/issues/WEB-1/code", map[string]any{"action": "explain", "worktree": true}) != 400 {
+		t.Fatal("explain in a worktree accepted")
+	}
 	if got := plainBranch("alex/web-1-fix-login", "WEB-1"); got != "alex/fix-login" {
 		t.Fatalf("plain branch %q", got)
 	}

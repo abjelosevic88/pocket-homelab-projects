@@ -13,8 +13,9 @@ import { StatusDot } from '../../pages/settings/common'
 import { Icon } from '../icons'
 import { type Anchor, Confirm, errMsg, Menu, type MenuItem, Modal, rectOf, useToast } from '../ui'
 
-type Action = 'investigate' | 'fix' | 'chat' | 'deploy' // deploy: from the Deploy section, not the menu
+type Action = 'explain' | 'investigate' | 'fix' | 'chat' | 'deploy' // deploy: from the Deploy section, not the menu
 const ACTIONS: { id: Action; label: string; icon: string; hint: string }[] = [
+  { id: 'explain', label: 'Explain', icon: 'help', hint: 'Plain words: what it is, your job, options; saved as your note' },
   { id: 'investigate', label: 'Investigate', icon: 'search', hint: 'Read-only: find the code, explain, plan' },
   { id: 'fix', label: 'Fix it', icon: 'code', hint: 'Branch, change, test, commit' },
   { id: 'chat', label: 'Chat about it', icon: 'message', hint: 'Talk it through with the code at hand' },
@@ -69,11 +70,12 @@ export function useIssueCode(issue: IssueDetail | null, version: number): IssueC
   return { list, worktrees, detail, reload, patch }
 }
 
-type ActionKind = 'investigate' | 'fix' | 'chat' | 'fork' | 'panel' | 'other'
-const ACTION_ICON: Record<ActionKind, string> = { investigate: 'search', fix: 'code', chat: 'message', fork: 'git-branch', panel: 'users', other: 'sparkles' }
+type ActionKind = 'explain' | 'investigate' | 'fix' | 'chat' | 'fork' | 'panel' | 'other'
+const ACTION_ICON: Record<ActionKind, string> = { explain: 'help', investigate: 'search', fix: 'code', chat: 'message', fork: 'git-branch', panel: 'users', other: 'sparkles' }
 /** Which kind of conversation it is, from its action or title. */
 function actionKind(t: CodeThread): ActionKind {
   if (t.panel) return 'panel'
+  if (t.action === 'Explain') return 'explain' // by its action only: a ticket's title may say "explain"
   const a = `${t.action || ''} ${t.title}`.toLowerCase()
   return a.includes('fork') ? 'fork' : a.includes('investigat') ? 'investigate' : a.includes('fix') ? 'fix' : a.includes('chat') ? 'chat' : 'other'
 }
@@ -142,7 +144,7 @@ function useMenu(start: (a: Action, worktree?: boolean) => void, withNote: () =>
   think?: (k: PanelKind) => void, kinds: typeof PANELS = PANELS): MenuItem[] {
   return [
     { heading: 'Code with Pocket AI' },
-    ...ACTIONS.map(a => ({ label: a.label, icon: a.icon, hint: a.id === 'investigate' ? 'read-only' : undefined, onSelect: () => start(a.id) })),
+    ...ACTIONS.map(a => ({ label: a.label, icon: a.icon, hint: a.id === 'investigate' ? 'read-only' : a.id === 'explain' ? 'plain words' : undefined, onSelect: () => start(a.id) })),
     // its own folder and branch: the main checkout stays as it is; the issue's next ones reuse it
     // (Fix it in a worktree: With a note…)
     { label: 'Chat in a worktree', icon: 'git-branch', hint: 'own branch', onSelect: () => start('chat', true) },
@@ -304,6 +306,9 @@ function Worktrees({ list }: { list: CodeWorktree[] }) {
   )
 }
 
+/** Investigate and Explain read the code as it is: no worktree. */
+const readsOnly = (a: Action) => a === 'investigate' || a === 'explain'
+
 function NoteDialog({ onClose, onStart }: { onClose: () => void; onStart: (a: Action, note: string, worktree: boolean) => void }) {
   const [action, setAction] = useState<Action>('investigate')
   const [text, setText] = useState('')
@@ -311,7 +316,7 @@ function NoteDialog({ onClose, onStart }: { onClose: () => void; onStart: (a: Ac
   return (
     <Modal title="Code with Pocket AI" onClose={onClose} size="sm" footer={<>
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" onClick={() => onStart(action, text.trim(), worktree && action !== 'investigate')}><Icon name="sparkles" size={14} />Open in Pocket AI</button>
+      <button type="button" className="btn primary" onClick={() => onStart(action, text.trim(), worktree && !readsOnly(action))}><Icon name="sparkles" size={14} />Open in Pocket AI</button>
     </>}>
       <div className="stack">
         <div className="code-actions" role="radiogroup" aria-label="What to do">
@@ -322,8 +327,8 @@ function NoteDialog({ onClose, onStart }: { onClose: () => void; onStart: (a: Ac
           ))}
         </div>
         <textarea autoFocus value={text} onChange={e => setText(e.target.value)} rows={4} placeholder="Anything to add, e.g. “start with the session cookie”" />
-        <label className={`row small code-wt ${action === 'investigate' ? 'faint' : ''}`} title={action === 'investigate' ? 'Investigating reads the code as it is' : 'Its own folder and branch for this issue; the main checkout stays as it is'}>
-          <input type="checkbox" checked={worktree && action !== 'investigate'} disabled={action === 'investigate'} onChange={e => setWorktree(e.target.checked)} />
+        <label className={`row small code-wt ${readsOnly(action) ? 'faint' : ''}`} title={readsOnly(action) ? 'It reads the code as it is' : 'Its own folder and branch for this issue; the main checkout stays as it is'}>
+          <input type="checkbox" checked={worktree && !readsOnly(action)} disabled={readsOnly(action)} onChange={e => setWorktree(e.target.checked)} />
           <Icon name="git-branch" size={14} />In a new worktree<span className="faint xsmall">reused by the issue's next conversations</span>
         </label>
       </div>
