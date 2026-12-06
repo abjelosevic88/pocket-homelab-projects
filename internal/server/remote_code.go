@@ -161,13 +161,28 @@ func (s *Server) handleRemoteIssueCode(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []codeThread{}
 	}
+	var info *issueInfo // the issue's title and notes folder, fetched only for an Explain to save
 	for i, t := range list {
 		th, err := s.store.FindRemoteThread(ctx, rem.ID, ident, t.DraftID)
 		if err != nil {
 			continue
 		}
 		list[i].Action = th.Action
-		if th.State != t.Status || (t.URL != "" && th.URL != t.URL) {
+		changed := th.State != t.Status || (t.URL != "" && th.URL != t.URL)
+		if th.Action == codeActions["explain"] && th.NoteURL == "" && t.Status == "idle" {
+			if info == nil {
+				info, _ = s.issueInfoOf(r, needRead)
+			}
+			if info != nil {
+				if u, err := s.explainNote(ctx, sb, t.DraftID, info.Ident, info.Title, info.URL, info.NotesFolder); err != nil {
+					s.log.Warn("explain: note not saved", "issue", ident, "err", err)
+				} else if u != "" {
+					th.NoteURL, changed = u, true
+				}
+			}
+		}
+		list[i].NoteURL = th.NoteURL
+		if changed {
 			th.State = t.Status
 			if t.URL != "" {
 				th.URL = t.URL
@@ -276,10 +291,14 @@ func (s *Server) handleRemoteStartCode(w http.ResponseWriter, r *http.Request) {
 	} else if tai.AccountID != nil {
 		body["account_id"] = *tai.AccountID
 	}
+	if in.Action == "explain" {
+		body["start"] = true // in the background: no conversation opens, the answer becomes a note
+	}
 	var draft struct {
-		ID    string `json:"id"`
-		URL   string `json:"url"`
-		Files []struct {
+		ID     string `json:"id"`
+		URL    string `json:"url"`
+		Status string `json:"status"` // started at once (Explain): the conversation's
+		Files  []struct {
 			Name string `json:"name"`
 			OK   bool   `json:"ok"`
 		} `json:"files"`
@@ -295,7 +314,7 @@ func (s *Server) handleRemoteStartCode(w http.ResponseWriter, r *http.Request) {
 	if in.Worktree {
 		label += " in a worktree"
 	}
-	_ = s.store.SaveRemoteThread(ctx, &store.RemoteThread{RemoteID: rem.ID, Issue: ri.Identifier, DraftID: draft.ID, Action: label, Cwd: shortCwd(tai.Cwd), URL: draft.URL, State: "draft"})
+	_ = s.store.SaveRemoteThread(ctx, &store.RemoteThread{RemoteID: rem.ID, Issue: ri.Identifier, DraftID: draft.ID, Action: label, Cwd: shortCwd(tai.Cwd), URL: draft.URL, State: firstNonEmpty(draft.Status, "draft")})
 	sent, skipped := 0, []string{}
 	for _, f := range draft.Files {
 		if f.OK {
@@ -309,7 +328,7 @@ func (s *Server) handleRemoteStartCode(w http.ResponseWriter, r *http.Request) {
 			skipped = append(skipped, f.Name)
 		}
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"url": draft.URL, "draft_id": draft.ID, "send": tai.SendNow, "files": sent, "skipped": skipped})
+	writeJSON(w, http.StatusCreated, map[string]any{"url": draft.URL, "draft_id": draft.ID, "send": tai.SendNow, "files": sent, "skipped": skipped, "background": draft.Status != ""})
 }
 
 // remoteCodeIssue is the issue's context from the other instance.

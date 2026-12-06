@@ -17,6 +17,7 @@ import { sharedNoteURL } from '../../pages/SharedNotePage'
 import { FixPromptButton, PRDetailsList, PRSummary, usePRDetails } from './PRDetails'
 import { SlackSend } from './SlackSend'
 import { PRReviewButton, usePRReview } from './PRReview'
+import { NOTES_CHANGED } from './CodeWithAI'
 
 const changed = (is: IssueDetail) => emitChange({ kind: 'issue', team_ids: [is.team_id], ids: [is.id] })
 
@@ -346,6 +347,12 @@ export function IssueNotes({ issue, openId, onOpen, onUnlinked, canShare, onShar
     const again = () => { if (document.visibilityState === 'visible') setTick(t => t + 1) }
     document.addEventListener('visibilitychange', again)
     return () => document.removeEventListener('visibilitychange', again)
+  }, [])
+  // an Explain's answer just became a note
+  useEffect(() => {
+    const again = () => setTick(t => t + 1)
+    window.addEventListener(NOTES_CHANGED, again)
+    return () => window.removeEventListener(NOTES_CHANGED, again)
   }, [])
   const ok = data?.status === 'ok'
   const link = async (n: { id: string; title: string }) => {

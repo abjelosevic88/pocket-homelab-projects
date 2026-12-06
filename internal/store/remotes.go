@@ -145,15 +145,16 @@ type RemoteThread struct {
 	Cwd       string
 	URL       string
 	State     string
+	NoteURL   string // Explain: the private note that keeps its answer
 	CreatedAt string
 	UpdatedAt string
 }
 
-const remoteThreadCols = `id, remote_id, issue, draft_id, action, cwd, url, state, created_at, updated_at`
+const remoteThreadCols = `id, remote_id, issue, draft_id, action, cwd, url, state, note_url, created_at, updated_at`
 
 func scanRemoteThread(row interface{ Scan(...any) error }) (*RemoteThread, error) {
 	var t RemoteThread
-	if err := row.Scan(&t.ID, &t.RemoteID, &t.Issue, &t.DraftID, &t.Action, &t.Cwd, &t.URL, &t.State, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.RemoteID, &t.Issue, &t.DraftID, &t.Action, &t.Cwd, &t.URL, &t.State, &t.NoteURL, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return nil, notFound(err)
 	}
 	return &t, nil
@@ -174,7 +175,7 @@ func (s *Store) SaveRemoteThread(ctx context.Context, t *RemoteThread) error {
 		return nil
 	}
 	t.UpdatedAt = now
-	_, err := s.DB.ExecContext(ctx, `UPDATE remote_threads SET url = ?, state = ?, updated_at = ? WHERE id = ?`, t.URL, t.State, now, t.ID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE remote_threads SET url = ?, state = ?, note_url = ?, updated_at = ? WHERE id = ?`, t.URL, t.State, t.NoteURL, now, t.ID)
 	return err
 }
 

@@ -2,7 +2,7 @@
 // issue in the team's code folder. Pocket AI shows the prompt as a draft in a
 // panel docked beside the issue (a new tab without one); the issue lists its
 // conversations with their state.
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError, V1 } from '../../lib/api'
 import { claimAgentWorkspace } from '../../lib/remotes'
@@ -15,7 +15,7 @@ import { type Anchor, Confirm, errMsg, Menu, type MenuItem, Modal, rectOf, useTo
 
 type Action = 'explain' | 'investigate' | 'fix' | 'chat' | 'deploy' // deploy: from the Deploy section, not the menu
 const ACTIONS: { id: Action; label: string; icon: string; hint: string }[] = [
-  { id: 'explain', label: 'Explain', icon: 'help', hint: 'Plain words: what it is, your job, options; saved as your note' },
+  { id: 'explain', label: 'Explain', icon: 'help', hint: 'In the background: plain words, becomes your note' },
   { id: 'investigate', label: 'Investigate', icon: 'search', hint: 'Read-only: find the code, explain, plan' },
   { id: 'fix', label: 'Fix it', icon: 'code', hint: 'Branch, change, test, commit' },
   { id: 'chat', label: 'Chat about it', icon: 'message', hint: 'Talk it through with the code at hand' },
@@ -44,6 +44,9 @@ export type CodePanel = { open: (url: string, title: string, send?: boolean) => 
 
 export const CodePanelContext = createContext<CodePanel | null>(null)
 
+/** Fired when an Explain's answer became a note: the issue's Notes section looks again. */
+export const NOTES_CHANGED = 'projects:notes-changed'
+
 /** The issue's conversations, live: polled every few seconds while one is working or waiting. */
 export type IssueCode = { list: CodeThread[]; worktrees: CodeWorktree[]; detail: string; reload: () => void; patch: (threadId: string, status: string) => void }
 export function useIssueCode(issue: IssueDetail | null, version: number): IssueCode {
@@ -51,14 +54,21 @@ export function useIssueCode(issue: IssueDetail | null, version: number): IssueC
   const [worktrees, setWorktrees] = useState<CodeWorktree[]>([])
   const [detail, setDetail] = useState('')
   const id = issue?.id
+  const notes = useRef<Set<string> | null>(null) // Explain notes seen: a new one refreshes the Notes section
   const reload = useCallback(() => {
     if (!id) return
     api.get<{ threads: CodeThread[]; worktrees?: CodeWorktree[]; connected: boolean; detail: string }>(`${V1}/issues/${id}/code`)
-      .then(r => { setList(r.threads || []); setWorktrees(r.worktrees || []); setDetail(r.connected ? '' : r.detail) }).catch(() => {})
+      .then(r => {
+        setList(r.threads || []); setWorktrees(r.worktrees || []); setDetail(r.connected ? '' : r.detail)
+        const now = (r.threads || []).map(t => t.note_url).filter((u): u is string => !!u)
+        if (notes.current && now.some(u => !notes.current!.has(u))) window.dispatchEvent(new Event(NOTES_CHANGED))
+        notes.current = new Set(now)
+      }).catch(() => {})
   }, [id])
-  useEffect(() => { setList([]); setWorktrees([]); setDetail('') }, [id])
+  useEffect(() => { setList([]); setWorktrees([]); setDetail(''); notes.current = null }, [id])
   useEffect(() => { reload() }, [reload, version, issue?.updated_at])
-  const live = list.some(t => t.status === 'running' || t.status === 'waiting')
+  // an Explain that finished but isn't a note yet: look again soon (the next look saves it)
+  const live = list.some(t => t.status === 'running' || t.status === 'waiting' || (t.action === 'Explain' && t.status === 'idle' && !t.note_url))
   useEffect(() => {
     const t = window.setInterval(reload, live ? 4000 : 15000)
     return () => window.clearInterval(t)
@@ -94,10 +104,16 @@ export function useCodeStart(issue: IssueDetail, onStarted: () => void) {
   const panel = useContext(CodePanelContext)
   const [busy, setBusy] = useState(false)
   const start = async (action: Action, note = '', worktree = false) => {
-    const tab = panel ? null : window.open('about:blank', '_blank')
+    const tab = panel || action === 'explain' ? null : window.open('about:blank', '_blank')
     setBusy(true)
     try {
-      const r = await api.post<{ url: string; send: boolean; files?: number; skipped?: string[] }>(`${V1}/issues/${issue.id}/code`, { action, note, worktree: worktree || undefined })
+      const r = await api.post<{ url: string; send: boolean; files?: number; skipped?: string[]; background?: boolean }>(`${V1}/issues/${issue.id}/code`, { action, note, worktree: worktree || undefined })
+      if (r.background) {
+        // Explain: nothing opens; the answer becomes the person's note on the issue
+        toast(`Explaining ${issue.identifier} in the background. It shows up under Notes in a minute or two.`)
+        onStarted()
+        return
+      }
       if (r.skipped?.length) toast(`Not sent to the agent: ${r.skipped.join(', ')} (it can only take pictures and documents with text, up to 20 MB each)`, 'err')
       if (panel) panel.open(r.url, `${issue.identifier} · ${worktree && action === 'chat' ? 'Chat in a worktree' : (ACTIONS.find(a => a.id === action)?.label || 'Fix the deploy') + (worktree ? ' in a worktree' : '')}`, r.send)
       else if (tab) { tab.opener = null; tab.location.href = r.url } else window.open(r.url, '_blank', 'noopener')
@@ -144,7 +160,7 @@ function useMenu(start: (a: Action, worktree?: boolean) => void, withNote: () =>
   think?: (k: PanelKind) => void, kinds: typeof PANELS = PANELS): MenuItem[] {
   return [
     { heading: 'Code with Pocket AI' },
-    ...ACTIONS.map(a => ({ label: a.label, icon: a.icon, hint: a.id === 'investigate' ? 'read-only' : a.id === 'explain' ? 'plain words' : undefined, onSelect: () => start(a.id) })),
+    ...ACTIONS.map(a => ({ label: a.label, icon: a.icon, hint: a.id === 'investigate' ? 'read-only' : a.id === 'explain' ? 'your note' : undefined, onSelect: () => start(a.id) })),
     // its own folder and branch: the main checkout stays as it is; the issue's next ones reuse it
     // (Fix it in a worktree: With a note…)
     { label: 'Chat in a worktree', icon: 'git-branch', hint: 'own branch', onSelect: () => start('chat', true) },
@@ -256,7 +272,7 @@ export function CodeConversations({ issue, code, openUrls = [] }: { issue: Issue
                 <small className="ellipsis">{name}</small>
               </span>
               <span className="cc-side">
-                <span className={`cc-state ${t.status}`}>{t.status === 'draft' ? 'Not sent' : st.label}</span>
+                <span className={`cc-state ${t.status}`}>{t.status === 'draft' ? 'Not sent' : explainState(t) || st.label}</span>
                 <span className="cc-time">{ago(t.updated_at || t.created_at)}</span>
               </span>
             </a>
@@ -304,6 +320,13 @@ function Worktrees({ list }: { list: CodeWorktree[] }) {
       </div>
     </div>
   )
+}
+
+/** How an Explain stands, in its own words ("" = the usual status label). */
+function explainState(t: CodeThread) {
+  if (t.action !== 'Explain') return ''
+  if (t.note_url) return 'In your notes'
+  return t.status === 'running' ? 'Explaining…' : t.status === 'idle' ? 'Saving note…' : ''
 }
 
 /** Investigate and Explain read the code as it is: no worktree. */

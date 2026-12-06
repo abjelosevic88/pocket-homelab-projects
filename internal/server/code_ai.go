@@ -488,6 +488,8 @@ type codeThread struct {
 	WorktreeID int64  `json:"worktree_id,omitempty"`
 	// Panel: a panel of the person's models on the issue (issue_panels.go), not a conversation
 	Panel bool `json:"panel,omitempty"`
+	// NoteURL: Explain's answer, kept as the person's private note
+	NoteURL string `json:"note_url,omitempty"`
 }
 
 // codeWorktree is a git worktree of the issue in Pocket AI: one its
@@ -545,7 +547,16 @@ func (s *Server) handleIssueCode(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		list[i].Action = th.Action
-		if th.State != t.Status || (t.URL != "" && th.URL != t.URL) {
+		changed := th.State != t.Status || (t.URL != "" && th.URL != t.URL)
+		if th.Action == codeActions["explain"] && th.NoteURL == "" && t.Status == "idle" {
+			if u, err := s.explainNote(ctx, sb, t.DraftID, is.Identifier, is.Title, s.issueURL(r, is.Identifier), s.teamNotesFolder(ctx, is.TeamID)); err != nil {
+				s.log.Warn("explain: note not saved", "issue", is.Identifier, "err", err)
+			} else if u != "" {
+				th.NoteURL, changed = u, true
+			}
+		}
+		list[i].NoteURL = th.NoteURL
+		if changed {
 			th.State = t.Status
 			if t.URL != "" {
 				th.URL = t.URL
@@ -732,6 +743,9 @@ func (s *Server) handleStartCode(w http.ResponseWriter, r *http.Request) {
 	if len(files) > 0 {
 		body["files"] = files
 	}
+	if in.Action == "explain" {
+		body["start"] = true // in the background: no conversation opens, the answer becomes a note
+	}
 	for k, v := range map[string]string{"provider": tai.Provider, "model": tai.Model, "effort": tai.Effort, "mode": mode} {
 		if v != "" {
 			body[k] = v
@@ -743,9 +757,10 @@ func (s *Server) handleStartCode(w http.ResponseWriter, r *http.Request) {
 		body["account_id"] = *tai.AccountID
 	}
 	var draft struct {
-		ID    string `json:"id"`
-		URL   string `json:"url"`
-		Files []struct {
+		ID     string `json:"id"`
+		URL    string `json:"url"`
+		Status string `json:"status"` // started at once (Explain): the conversation's
+		Files  []struct {
 			Name  string `json:"name"`
 			OK    bool   `json:"ok"`
 			Error string `json:"error"`
@@ -763,7 +778,7 @@ func (s *Server) handleStartCode(w http.ResponseWriter, r *http.Request) {
 	if in.Worktree {
 		label += " in a worktree"
 	}
-	_ = s.store.SaveThread(ctx, &store.IssueThread{IssueID: is.ID, UserID: me(r), DraftID: draft.ID, Action: label, Cwd: shortCwd(cwd), URL: draft.URL, State: "draft"})
+	_ = s.store.SaveThread(ctx, &store.IssueThread{IssueID: is.ID, UserID: me(r), DraftID: draft.ID, Action: label, Cwd: shortCwd(cwd), URL: draft.URL, State: firstNonEmpty(draft.Status, "draft")})
 	sent, skipped := 0, []string{} // skipped: files Pocket AI could not read (an archive, a scanned PDF…) or too large
 	for _, f := range draft.Files {
 		if f.OK {
@@ -777,7 +792,7 @@ func (s *Server) handleStartCode(w http.ResponseWriter, r *http.Request) {
 			skipped = append(skipped, f.Name)
 		}
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"url": draft.URL, "draft_id": draft.ID, "send": tai.SendNow, "files": sent, "skipped": skipped})
+	writeJSON(w, http.StatusCreated, map[string]any{"url": draft.URL, "draft_id": draft.ID, "send": tai.SendNow, "files": sent, "skipped": skipped, "background": draft.Status != ""})
 }
 
 func shortCwd(p string) string {
@@ -880,7 +895,7 @@ var codeAsk = map[string]string{
 	"explain": `Explain %[1]s to me in plain words: I am seeing it for the first time. Use the explain-ticket skill if you have it.
 First read what the ticket points at (the code, pull requests and related issues it names) so you can explain it without asking me questions. Do not change any files.
 Then tell me: what it is about in one sentence, my job (decide, build, fix, review, investigate or nothing), what happened as a short story with the ticket's own example, what is already done, the options with what is good and bad about each, your recommendation, the next steps, the questions only someone else can answer and who, and a short list of the ticket's terms in plain words. Short sentences, no jargon left unexplained, under about 300 words before the terms.
-Finally save it as a private note linked to %[1]s (see Notes below), so it shows on the issue page.`,
+This runs in the background and nobody is watching: don't ask me anything, don't change anything anywhere (no files, comments, notes or tickets). Your last message must be the explanation alone, in Markdown, starting with a heading "%[1]s in plain words": Pocket Projects keeps that message as my private note on the issue.`,
 	"investigate": `Investigate this issue in the code. Find the code that is relevant to it, explain how it works today and what causes the problem (or what is missing), and propose a concrete plan with the files to change. Do not edit any files yet.
 When you are done, offer to post a short summary as a comment on %[1]s.`,
 	"fix": `Fix this issue. First switch to a branch for it (create it if needed): %[2]s

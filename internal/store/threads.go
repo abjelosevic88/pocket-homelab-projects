@@ -13,15 +13,16 @@ type IssueThread struct {
 	Cwd       string
 	URL       string
 	State     string
+	NoteURL   string // Explain: the private note that keeps its answer
 	CreatedAt string
 	UpdatedAt string
 }
 
-const threadCols = `id, issue_id, user_id, draft_id, action, cwd, url, state, created_at, updated_at`
+const threadCols = `id, issue_id, user_id, draft_id, action, cwd, url, state, note_url, created_at, updated_at`
 
 func scanThread(row interface{ Scan(...any) error }) (*IssueThread, error) {
 	var t IssueThread
-	if err := row.Scan(&t.ID, &t.IssueID, &t.UserID, &t.DraftID, &t.Action, &t.Cwd, &t.URL, &t.State, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.IssueID, &t.UserID, &t.DraftID, &t.Action, &t.Cwd, &t.URL, &t.State, &t.NoteURL, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -42,7 +43,7 @@ func (s *Store) SaveThread(ctx context.Context, t *IssueThread) error {
 		return nil
 	}
 	t.UpdatedAt = now
-	_, err := s.DB.ExecContext(ctx, `UPDATE issue_threads SET url = ?, state = ?, updated_at = ? WHERE id = ?`, t.URL, t.State, now, t.ID)
+	_, err := s.DB.ExecContext(ctx, `UPDATE issue_threads SET url = ?, state = ?, note_url = ?, updated_at = ? WHERE id = ?`, t.URL, t.State, t.NoteURL, now, t.ID)
 	return err
 }
 
