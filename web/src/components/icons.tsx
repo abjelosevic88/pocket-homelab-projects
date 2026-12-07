@@ -140,6 +140,7 @@ const D: Record<string, string> = {
   play: 'M6 4l14 8-14 8z',
   stop: 'M6 6h12v12H6z',
   diamond: 'M12 2.5l9.5 9.5-9.5 9.5L2.5 12z',
+  epic: 'M8 3l4 8 5-5 5 15H2L8 3z',
   'arrow-up-right': 'M7 17L17 7M7 7h10v10',
   'arrow-right': 'M5 12h14M12 5l7 7-7 7',
   'arrow-up': 'M12 19V5M5 12l7-7 7 7',

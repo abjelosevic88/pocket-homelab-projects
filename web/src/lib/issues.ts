@@ -70,10 +70,10 @@ export function narrowDisplay<D extends Display>(d: D, on: (name: string) => boo
   }
 }
 
-export const GROUP_LABEL: Record<GroupKey, string> = { none: 'No grouping', state: 'Status', assignee: 'Assignee', priority: 'Priority', project: 'Project', cycle: 'Cycle', label: 'Label', milestone: 'Milestone', team: 'Team' }
+export const GROUP_LABEL: Record<GroupKey, string> = { none: 'No grouping', state: 'Status', assignee: 'Assignee', priority: 'Priority', project: 'Project', cycle: 'Cycle', label: 'Label', milestone: 'Milestone', epic: 'Epic', team: 'Team' }
 export const SORT_LABEL: Record<SortKey, string> = { manual: 'Manual', priority: 'Priority', updated: 'Last updated', created: 'Created', due: 'Due date', title: 'Title', estimate: 'Estimate', identifier: 'ID' }
-export const ALL_PROPERTIES = ['priority', 'id', 'status', 'labels', 'project', 'milestone', 'cycle', 'estimate', 'due', 'assignee', 'created', 'updated', 'sub_issues', 'comments']
-export const DEFAULT_PROPERTIES = ['priority', 'id', 'status', 'labels', 'project', 'due', 'assignee', 'sub_issues']
+export const ALL_PROPERTIES = ['priority', 'id', 'status', 'labels', 'project', 'epic', 'milestone', 'cycle', 'estimate', 'due', 'assignee', 'created', 'updated', 'sub_issues', 'comments']
+export const DEFAULT_PROPERTIES = ['priority', 'id', 'status', 'labels', 'project', 'epic', 'due', 'assignee', 'sub_issues']
 export const DEFAULT_DISPLAY: Required<Pick<Display, 'layout' | 'group' | 'sub_group' | 'sort' | 'show_sub_issues' | 'show_empty_groups' | 'properties' | 'nest_sub_issues'>> & Pick<Display, 'show_completed'> = {
   layout: 'list', group: 'state', sub_group: 'none', sort: 'manual', show_sub_issues: true, show_empty_groups: false, properties: DEFAULT_PROPERTIES, nest_sub_issues: false,
 }
@@ -112,6 +112,7 @@ export interface Lookups {
   projects?: { id: number; name: string; color: string; icon: string; team_ids: number[]; status: string }[]
   cycles?: { id: number; team_id: number; number: number; name: string; starts_on: string; status: string }[]
   milestones?: { id: number; project_id: number; name: string; target_date: string }[]
+  epics?: { id: number; team_id: number; identifier: string; title: string; state_type: StateType }[]
 }
 
 /** Group issues by a key. For "state" the groups follow the workflows of the teams shown. */
@@ -154,6 +155,10 @@ export function groupIssues(list: Issue[], by: GroupKey, L: Lookups, opts: { tea
       case 'team':
         for (const t of teams) add('tm' + t.id, () => ({ label: t.name, color: t.color, value: t.id }))
         break
+      case 'epic':
+        for (const e of L.epics || []) if (tids.has(e.team_id) && !isDone(e.state_type)) add('e' + e.id, () => ({ label: `${e.identifier} ${e.title}`, value: e.id }))
+        add('e0', () => ({ label: 'No epic', value: null }))
+        break
     }
   }
   for (const is of list) {
@@ -171,6 +176,7 @@ export function groupIssues(list: Issue[], by: GroupKey, L: Lookups, opts: { tea
       case 'project': { const p = L.project(is.project_id); add('pr' + (is.project_id || 0), () => ({ label: p?.name || 'No project', color: p?.color, value: is.project_id }), is); break }
       case 'cycle': { const c = L.cycle(is.cycle_id); add('c' + (is.cycle_id || 0), () => ({ label: c ? c.name || `Cycle ${c.number}` : 'No cycle', value: is.cycle_id }), is); break }
       case 'milestone': { const m = L.milestone(is.milestone_id); add('m' + (is.milestone_id || 0), () => ({ label: m?.name || 'No milestone', value: is.milestone_id }), is); break }
+      case 'epic': add('e' + (is.epic_id || 0), () => ({ label: is.epic_id ? `${is.epic_identifier || ''} ${is.epic_title || ''}`.trim() : 'No epic', value: is.epic_id }), is); break
       case 'team': { const t = L.team(is.team_id); add('tm' + is.team_id, () => ({ label: t?.name || '', color: t?.color, value: is.team_id }), is); break }
       case 'label': {
         if (!is.label_ids.length) add('l0', () => ({ label: 'No label', value: null }), is)
@@ -202,6 +208,7 @@ export function patchForGroup(by: GroupKey, value: number | string | null, issue
     case 'project': return { project_id: value || 0 }
     case 'cycle': return { cycle_id: value || 0 }
     case 'milestone': return { milestone_id: value || 0 }
+    case 'epic': return { epic_id: value || 0 }
     case 'label': return value ? { add_label_ids: [value] } : issue ? { label_ids: [] } : null
     case 'team': return value ? { team_id: value } : null
   }
@@ -238,7 +245,7 @@ export function dueState(due: string, today: string, done: boolean): '' | 'overd
 
 // ---------- view helpers (filters, groups, optimistic patches) ----------
 
-const ARRAY_KEYS = ['team_ids', 'state_ids', 'state_types', 'assignee_ids', 'creator_ids', 'priorities', 'label_ids', 'not_label_ids', 'project_ids', 'milestone_ids', 'cycle_ids', 'ids'] as const
+const ARRAY_KEYS = ['team_ids', 'state_ids', 'state_types', 'assignee_ids', 'creator_ids', 'priorities', 'label_ids', 'not_label_ids', 'project_ids', 'milestone_ids', 'cycle_ids', 'epic_ids', 'ids'] as const
 
 /** The page's filter with the person's filter on top: lists both set are intersected. */
 export function mergeFilters(base: IssueFilter, user: IssueFilter): IssueFilter {
@@ -272,6 +279,7 @@ export function defaultsForGroup(by: GroupKey, value: number | string | null, L:
     case 'cycle': { const c = L.cycles?.find(x => x.id === value); return value ? { cycle_id: value, ...(c ? { team_id: c.team_id } : {}) } : {} }
     case 'milestone': return value ? { milestone_id: value, project_id: L.milestones?.find(m => m.id === value)?.project_id } : {}
     case 'label': return value ? { label_ids: [value] } : {}
+    case 'epic': { const e = L.epics?.find(x => x.id === value); return e ? { epic_id: e.id, team_id: e.team_id } : {} }
     case 'team': return value ? { team_id: value } : {}
   }
   return {}
@@ -289,7 +297,7 @@ export function applyPatchLocally(is: Issue, patch: Record<string, unknown>, L: 
         if (s) { n.state_id = s.id; n.state_type = s.type }
         break
       }
-      case 'assignee_id': case 'project_id': case 'cycle_id': case 'milestone_id': n[k] = (v as number) || null; break
+      case 'assignee_id': case 'project_id': case 'cycle_id': case 'milestone_id': case 'epic_id': n[k] = (v as number) || null; break
       case 'add_label_ids': n.label_ids = [...new Set([...n.label_ids, ...(v as number[])])]; break
       case 'remove_label_ids': n.label_ids = n.label_ids.filter(id => !(v as number[]).includes(id)); break
       case 'archived': n.archived_at = v ? new Date().toISOString() : null; break
@@ -313,7 +321,7 @@ export function moveBetweenGroups(by: GroupKey, from: number | string | null, to
 }
 
 export const SHOW_COMPLETED_LABEL: Record<string, string> = { all: 'All', none: 'None', day: 'Past day', week: 'Past week', month: 'Past month' }
-export const PROPERTY_LABEL: Record<string, string> = { priority: 'Priority', id: 'ID', status: 'Status', labels: 'Labels', project: 'Project', milestone: 'Milestone', cycle: 'Cycle', estimate: 'Estimate', due: 'Due date', assignee: 'Assignee', created: 'Created', updated: 'Updated', sub_issues: 'Sub-issues', comments: 'Comments' }
+export const PROPERTY_LABEL: Record<string, string> = { priority: 'Priority', id: 'ID', status: 'Status', labels: 'Labels', project: 'Project', epic: 'Epic', milestone: 'Milestone', cycle: 'Cycle', estimate: 'Estimate', due: 'Due date', assignee: 'Assignee', created: 'Created', updated: 'Updated', sub_issues: 'Sub-issues', comments: 'Comments' }
 
 /** "1h30m", "90", "1.5h", "45m" → minutes (0 when unreadable). Mirrors the server. */
 export function parseMinutes(s: string): number {

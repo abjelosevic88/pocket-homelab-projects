@@ -4,7 +4,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom'
 import { useApp } from '../lib/app-context'
 import { addDays, nextWeek, today, tomorrow, shortDate } from '../lib/dates'
-import { estimateOptions, PRIORITIES } from '../lib/issues'
+import { estimateOptions, isDone, PRIORITIES } from '../lib/issues'
 import type { Issue, Team } from '../lib/types'
 import { Icon } from './icons'
 import { LabelPill, PersonAvatar, PriorityIcon, ProjectMark, StatusIcon, useStateProgress } from './issue-bits'
@@ -132,6 +132,12 @@ export function useItems() {
       ...(withNone ? [{ value: 0, label: 'No milestone', icon: <Icon name="x" size={13} /> }] : []),
       ...(app.boot?.milestones || []).filter(m => m.project_id === projectId).map(m => ({ value: m.id, label: m.name, icon: <Icon name="diamond" size={13} />, hint: m.target_date ? shortDate(m.target_date) : undefined })),
     ],
+    epics: (teamId: number, withNone = true, exclude = 0): PickItem<number>[] => [
+      ...(withNone ? [{ value: 0, label: 'No epic', icon: <Icon name="x" size={13} /> }] : []),
+      ...app.epics.filter(e => e.team_id === teamId && e.id !== exclude)
+        .sort((a, b) => Number(isDone(a.state_type)) - Number(isDone(b.state_type)) || b.id - a.id)
+        .map(e => ({ value: e.id, label: e.title, icon: <Icon name="epic" size={13} className="epic-mark" />, hint: `${e.identifier}${isDone(e.state_type) ? ' · done' : ''}`, keywords: e.identifier })),
+    ],
     estimates: (team?: Team): PickItem<number>[] => [{ value: -1, label: 'No estimate', icon: <Icon name="x" size={13} /> }, ...estimateOptions(team?.estimate_scale || 'linear').map(o => ({ value: o.value, label: o.label, icon: <Icon name="triangle" size={13} /> }))],
     teams: (writable = true): PickItem<number>[] => app.teams.filter(t => !t.archived_at && (!writable || t.role !== 'guest')).map(t => ({ value: t.id, label: t.name, icon: <TeamMark team={t} />, hint: t.key })),
   }
@@ -168,11 +174,11 @@ export function DateMenu({ anchor, value, onPick, onClose, title = 'Due date' }:
 
 // ---------- the property chip + picker used by forms and the issue sidebar ----------
 
-export type Prop = 'state' | 'priority' | 'assignee' | 'labels' | 'project' | 'milestone' | 'cycle' | 'estimate' | 'due'
+export type Prop = 'state' | 'priority' | 'assignee' | 'labels' | 'project' | 'epic' | 'milestone' | 'cycle' | 'estimate' | 'due'
 
 /** Opens the picker for one property of an issue (or a draft) and reports the patch. */
 export function PropertyPicker({ prop, issue, anchor, onPatch, onClose }: {
-  prop: Prop; issue: Pick<Issue, 'team_id' | 'state_id' | 'priority' | 'assignee_id' | 'label_ids' | 'project_id' | 'milestone_id' | 'cycle_id' | 'estimate' | 'due_date'>
+  prop: Prop; issue: Pick<Issue, 'team_id' | 'state_id' | 'priority' | 'assignee_id' | 'label_ids' | 'project_id' | 'milestone_id' | 'cycle_id' | 'estimate' | 'due_date'> & Partial<Pick<Issue, 'id' | 'epic_id'>>
   anchor: Anchor; onPatch: (patch: Record<string, unknown>) => void; onClose: () => void
 }) {
   const app = useApp()
@@ -183,6 +189,7 @@ export function PropertyPicker({ prop, issue, anchor, onPatch, onClose }: {
     case 'priority': return <PickerMenu anchor={anchor} items={items.priorities()} selected={issue.priority} placeholder="Set priority…" onPick={v => onPatch({ priority: v })} onClose={onClose} />
     case 'assignee': return <PickerMenu anchor={anchor} items={items.people(issue.team_id)} selected={issue.assignee_id || 0} placeholder="Assign to…" onPick={v => onPatch({ assignee_id: v })} onClose={onClose} />
     case 'project': return <PickerMenu anchor={anchor} items={items.projects(issue.team_id)} selected={issue.project_id || 0} placeholder="Move to project…" onPick={v => onPatch({ project_id: v })} onClose={onClose} />
+    case 'epic': return <PickerMenu anchor={anchor} items={items.epics(issue.team_id, true, issue.id)} selected={issue.epic_id || 0} placeholder="Move to epic…" onPick={v => onPatch({ epic_id: v })} onClose={onClose} />
     case 'milestone': return <PickerMenu anchor={anchor} items={items.milestones(issue.project_id)} selected={issue.milestone_id || 0} placeholder="Set milestone…" onPick={v => onPatch({ milestone_id: v })} onClose={onClose} />
     case 'cycle': return <PickerMenu anchor={anchor} items={items.cycles(issue.team_id)} selected={issue.cycle_id || 0} placeholder="Move to cycle…" onPick={v => onPatch({ cycle_id: v })} onClose={onClose} />
     case 'estimate': return <PickerMenu anchor={anchor} items={items.estimates(team)} selected={issue.estimate ?? -1} placeholder="Estimate…" onPick={v => onPatch({ estimate: v < 0 ? null : v })} onClose={onClose} />

@@ -3,7 +3,7 @@
 // theme and the live change stream.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type ApiError, REMOTE, V1 } from './api'
-import type { AuthStatus, Bootstrap, Change, Cycle, Label, Milestone, Person, Project, Settings, State, Team, User } from './types'
+import type { AuthStatus, Bootstrap, Change, Cycle, EpicRef, Label, Milestone, Person, Project, Settings, State, Team, User } from './types'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -37,6 +37,9 @@ interface AppState {
   project: (id?: number | null) => Project | undefined
   milestone: (id?: number | null) => Milestone | undefined
   cycle: (id?: number | null) => Cycle | undefined
+  /** Open epics of the person's teams. */
+  epics: EpicRef[]
+  epic: (id?: number | null) => EpicRef | undefined
   canEdit: (teamId?: number | null) => boolean
 }
 
@@ -144,7 +147,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         try {
           const c = JSON.parse((ev as MessageEvent).data) as Change
           if (c.kind === 'notification') api.get<{ unread: number }>(`${V1}/notifications/count`).then(r => setUnread(r.unread)).catch(() => {})
-          if (['team', 'project', 'cycle', 'view', 'favorite', 'timer'].includes(c.kind)) scheduleReload()
+          if (['team', 'project', 'cycle', 'view', 'favorite', 'timer', 'epic'].includes(c.kind)) scheduleReload()
           setVersion(v => v + 1)
           emitChange(c)
         } catch { /* ignore */ }
@@ -176,6 +179,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const projectMap = new Map((boot?.projects || []).map(p => [p.id, p]))
     const msMap = new Map((boot?.milestones || []).map(m => [m.id, m]))
     const cycleMap = new Map((boot?.cycles || []).map(c => [c.id, c]))
+    const epicMap = new Map((boot?.epics || []).map(e => [e.id, e]))
     const teamMap = new Map(teams.map(t => [t.id, t]))
     return {
       status, user, boot, settings, teams, projects: boot?.projects || [], cycles: boot?.cycles || [], people, unread, version, bump,
@@ -188,6 +192,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       project: id => (id ? projectMap.get(id) : undefined),
       milestone: id => (id ? msMap.get(id) : undefined),
       cycle: id => (id ? cycleMap.get(id) : undefined),
+      epics: boot?.epics || [],
+      epic: id => (id ? epicMap.get(id) : undefined),
       canEdit: id => { const r = id ? teamMap.get(id)?.role : undefined; return r === 'admin' || r === 'member' },
     }
   }, [status, user, boot, settings, unread, version, bump, themeMode, theme, setThemeMode, refresh, reload])

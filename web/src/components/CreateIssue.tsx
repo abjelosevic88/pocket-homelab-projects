@@ -19,6 +19,8 @@ export interface IssueDefaults {
   team_id?: number; state_id?: number; priority?: number; assignee_id?: number | null; label_ids?: number[]; project_id?: number | null
   milestone_id?: number | null; cycle_id?: number | null; parent_id?: number | null; parent_identifier?: string; due_date?: string; estimate?: number | null
   title?: string; description?: string
+  /** Put it into an epic, or make the new issue an epic itself. */
+  epic_id?: number | null; epic_identifier?: string; is_epic?: boolean
 }
 
 /** Open the dialog from anywhere. */
@@ -50,6 +52,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
     state_id: defaults.state_id || 0, priority: defaults.priority ?? 0, assignee_id: defaults.assignee_id ?? null,
     label_ids: defaults.label_ids || [], project_id: defaults.project_id ?? null, milestone_id: defaults.milestone_id ?? null,
     cycle_id: defaults.cycle_id ?? null, due_date: defaults.due_date || '', estimate: defaults.estimate ?? null,
+    epic_id: defaults.epic_id ?? null, is_epic: !!defaults.is_epic,
   })
   // The team's default assignee (Team settings → General) fills an untouched assignee
   const teamDefaultAssignee = (): number | null => {
@@ -117,6 +120,8 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
         assignee_id: d.assignee_id || 0, label_ids: d.label_ids, project_id: d.project_id || 0, milestone_id: d.milestone_id || 0, cycle_id: d.cycle_id || 0,
         due_date: d.due_date, estimate: d.estimate }
       if (defaults.parent_id) body.parent_id = defaults.parent_id
+      if (d.is_epic) body.is_epic = true
+      else if (d.epic_id) body.epic_id = d.epic_id
       if (templateId) body.template_id = templateId
       const is = await api.post<Issue>(`${V1}/issues`, body)
       if (pending.length) {
@@ -134,7 +139,8 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
       // remember the project (or none) for this team's next issue
       localStorage.setItem(LAST_PROJECT, JSON.stringify({ ...lastProjects(), [String(teamId)]: d.project_id || 0 }))
       emitChange({ kind: 'issue', team_ids: [is.team_id], ids: [is.id] })
-      toast(<>Created <b>{is.identifier}</b></>, 'ok', { label: 'Open', run: () => navigate(`/issue/${is.identifier}`) })
+      if (is.is_epic) app.reload().catch(() => {})
+      toast(<>Created {is.is_epic ? 'epic ' : ''}<b>{is.identifier}</b></>, 'ok', { label: 'Open', run: () => navigate(`/issue/${is.identifier}`) })
       if (more) { setD(x => ({ ...x, title: '', description: '' })); setTemplateId(0); titleRef.current?.focus() } else onClose()
     } catch (e) { toast((e as Error).message, 'err') } finally { setBusy(false) }
   }
@@ -148,7 +154,9 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
     } catch (e) { toast((e as Error).message, 'err') } finally { setAi(false) }
   }
 
-  const draftIssue = { team_id: teamId, state_id: stateId, priority: d.priority, assignee_id: d.assignee_id, label_ids: d.label_ids, project_id: d.project_id, milestone_id: d.milestone_id, cycle_id: d.cycle_id, estimate: d.estimate, due_date: d.due_date }
+  const draftIssue = { team_id: teamId, state_id: stateId, priority: d.priority, assignee_id: d.assignee_id, label_ids: d.label_ids, project_id: d.project_id, milestone_id: d.milestone_id, cycle_id: d.cycle_id, estimate: d.estimate, due_date: d.due_date, epic_id: d.epic_id }
+  const epic = app.epic(d.epic_id)
+  const noun = d.is_epic ? 'epic' : 'issue'
   const open = (p: Prop | 'team' | 'template') => (e: React.MouseEvent) => setProp({ p, at: rectOf(e.currentTarget) })
   const state = app.state(stateId)
   const project = app.project(d.project_id)
@@ -166,13 +174,13 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
       <div className="ci-head">
         <button type="button" className="chip team-chip" onClick={open('team')}><TeamMark team={team} />{team?.key}</button>
         <Icon name="chevron-right" size={13} className="faint" />
-        <span className="ci-crumb">{defaults.parent_identifier ? <>Sub-issue of <b>{defaults.parent_identifier}</b></> : 'New issue'}</span>
+        <span className="ci-crumb">{defaults.parent_identifier ? <>Sub-issue of <b>{defaults.parent_identifier}</b></> : d.is_epic ? 'New epic' : epic && defaults.epic_id ? <>In epic <b>{epic.identifier}</b></> : 'New issue'}</span>
         {templates.length > 0 && <button type="button" className="chip" onClick={open('template')}><Icon name="file-text" size={13} />{templates.find(t => t.id === templateId)?.name || 'Template'}</button>}
         <span className="spacer" />
         <button type="button" className="btn ghost icon-only sm" onClick={onClose} aria-label="Close"><Icon name="x" size={16} /></button>
       </div>
       <div className="ci-body">
-        <input ref={titleRef} className="ci-title bare" placeholder="Issue title" value={d.title} autoFocus onChange={e => setD(x => ({ ...x, title: e.target.value }))}
+        <input ref={titleRef} className="ci-title bare" placeholder={d.is_epic ? 'Epic title, e.g. New onboarding' : 'Issue title'} value={d.title} autoFocus onChange={e => setD(x => ({ ...x, title: e.target.value }))}
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }} />
         <MarkdownEditor value={d.description} onChange={v => setD(x => ({ ...x, description: v }))} onSubmit={submit} placeholder="Add a description… (Markdown, @ to mention, paste images)" teamId={teamId} holdFile={holdFile} minRows={4} bare />
         {heldIn(d.description).length > 0 && <div className="ci-pics">
@@ -188,6 +196,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
         {fieldOn(team, 'priority') && <button type="button" className="chip" onClick={open('priority')}><PriorityIcon priority={d.priority} />{d.priority ? priorityLabel(d.priority) : 'Priority'}</button>}
         <button type="button" className="chip" onClick={open('assignee')}><PersonAvatar person={app.person(d.assignee_id)} size={16} />{d.assignee_id ? personName(app.person(d.assignee_id)) : 'Assignee'}</button>
         {fieldOn(team, 'labels') && <button type="button" className="chip" onClick={open('labels')}>{d.label_ids.length ? d.label_ids.map(id => { const l = app.label(id); return l ? <LabelPill key={id} name={l.name} color={l.color} /> : null }) : <><Icon name="tag" size={13} />Labels</>}</button>}
+        {!d.is_epic && app.epics.some(e => e.team_id === teamId) && <button type="button" className="chip" onClick={open('epic')}><Icon name="epic" size={12} className={epic ? 'epic-mark' : ''} />{epic ? epic.title : 'Epic'}</button>}
         <button type="button" className="chip" onClick={open('project')}>{project ? <><ProjectMark icon={project.icon} color={project.color} size={13} />{project.name}</> : <><Icon name="briefcase" size={13} />Project</>}</button>
         {project && fieldOn(team, 'milestone') && <button type="button" className="chip" onClick={open('milestone')}><Icon name="diamond" size={12} />{app.milestone(d.milestone_id)?.name || 'Milestone'}</button>}
         {fieldOn(team, 'cycle') && <button type="button" className="chip" onClick={open('cycle')}><Icon name="cycle" size={13} />{cycle ? cycle.name || `Cycle ${cycle.number}` : 'Cycle'}</button>}
@@ -197,17 +206,18 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
       <div className="ci-foot">
         <button type="button" className="btn ghost sm" onClick={writeWithAI} disabled={ai} title="Pocket AI writes a description with acceptance criteria"><Icon name="sparkles" size={14} />{ai ? 'Writing…' : 'Write with AI'}</button>
         <span className="spacer" />
+        {!defaults.parent_id && <label className="row small muted" style={{ gap: 8 }} title="An epic holds other issues of the team: one bigger piece of work"><Switch checked={d.is_epic} onChange={v => setD(x => ({ ...x, is_epic: v }))} size="sm" />Epic</label>}
         <label className="row small muted" style={{ gap: 8 }}><Switch checked={more} onChange={setMore} size="sm" />Create more</label>
-        <button type="button" className="btn primary" disabled={!d.title.trim() || busy} onClick={submit}>{busy ? 'Creating…' : 'Create issue'}<kbd className="kbd-on-primary">⌘↵</kbd></button>
+        <button type="button" className="btn primary" disabled={!d.title.trim() || busy} onClick={submit}>{busy ? 'Creating…' : `Create ${noun}`}<kbd className="kbd-on-primary">⌘↵</kbd></button>
       </div>
-      {prop?.p === 'team' && <PickerMenu anchor={prop.at} items={items.teams()} selected={teamId} onPick={v => { setTeamId(v); setD(x => ({ ...x, state_id: 0, label_ids: [], cycle_id: null })); setTemplateId(0) }} onClose={() => setProp(null)} />}
+      {prop?.p === 'team' && <PickerMenu anchor={prop.at} items={items.teams()} selected={teamId} onPick={v => { setTeamId(v); setD(x => ({ ...x, state_id: 0, label_ids: [], cycle_id: null, epic_id: null })); setTemplateId(0) }} onClose={() => setProp(null)} />}
       {prop?.p === 'template' && <PickerMenu anchor={prop.at} items={templates.map(t => ({ value: t.id, label: t.name, icon: <Icon name="file-text" size={13} />, hint: t.recur ? 'repeats' : undefined }))} selected={templateId}
         onPick={v => { const t = templates.find(x => x.id === v); if (t) applyTemplate(t) }} onClose={() => setProp(null)} />}
       {prop && prop.p !== 'team' && prop.p !== 'template' && <PropertyPicker prop={prop.p} issue={draftIssue} anchor={prop.at} onClose={() => setProp(null)}
         onPatch={p => setD(x => {
           if ('assignee_id' in p) assigneeTouched.current = true
           const n = { ...x, ...p } as typeof x & Record<string, unknown>
-          for (const k of ['assignee_id', 'project_id', 'milestone_id', 'cycle_id'] as const) if (n[k] === 0) (n as Record<string, unknown>)[k] = null
+          for (const k of ['assignee_id', 'project_id', 'milestone_id', 'cycle_id', 'epic_id'] as const) if (n[k] === 0) (n as Record<string, unknown>)[k] = null
           if ('project_id' in p) { n.milestone_id = null; projectTouched.current = true }
           return n
         })} />}

@@ -162,6 +162,21 @@ func (s *Server) filterFromQuery(r *http.Request, a *access) store.IssueFilter {
 			f.ParentID = -1
 		}
 	}
+	if v := q.Get("epic"); v != "" { // an epic's identifier or id; none = in no epic
+		if v == "none" || v == "0" {
+			f.EpicIDs = []int64{0}
+		} else if id, err := s.issueID(r.Context(), v); err == nil {
+			f.EpicIDs = []int64{id}
+		} else {
+			f.EpicIDs = []int64{-1}
+		}
+	}
+	switch q.Get("kind") { // epic = only epics, issue = no epics
+	case "epic":
+		f.Epics = "only"
+	case "issue":
+		f.Epics = "hide"
+	}
 	if queryBool(r, "top_level") {
 		f.TopLevel = true
 	}
@@ -217,6 +232,9 @@ type IssueDetail struct {
 	Team        *store.Team         `json:"team"`
 	Parent      *store.IssueRef     `json:"parent"`
 	SubIssues   []*store.Issue      `json:"sub_issues"`
+	Epic        *store.IssueRef     `json:"epic"`        // the epic it is in
+	EpicIssues  []*store.Issue      `json:"epic_issues"` // an epic's issues
+
 	Relations   []relationOut       `json:"relations"`
 	Attachments []store.Attachment  `json:"attachment_list"`
 	SharedNotes []store.IssueDoc    `json:"shared_notes"` // without their text
@@ -256,6 +274,16 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.SubIssues, _, _ = s.store.ListIssues(ctx, store.IssueFilter{ParentID: is.ID, AllowedTeamIDs: a.ids(), ViewerID: a.uid, Archived: "include", Sort: "number"})
+	if is.EpicID != nil {
+		if refs, _ := s.store.IssueRefs(ctx, []int64{*is.EpicID}); len(refs) > 0 {
+			ref := refs[*is.EpicID]
+			d.Epic = &ref
+		}
+	}
+	d.EpicIssues = []*store.Issue{}
+	if is.IsEpic {
+		d.EpicIssues, _, _ = s.store.ListIssues(ctx, store.IssueFilter{EpicIDs: []int64{is.ID}, AllowedTeamIDs: []int64{is.TeamID}, ViewerID: a.uid, Archived: "include", Sort: "number", Limit: 2000})
+	}
 	d.Relations = s.relationsOut(ctx, a, is.ID)
 	d.Attachments, _ = s.store.Attachments(ctx, is.ID, 0)
 	if d.SharedNotes, _ = s.store.IssueDocs(ctx, is.ID, false); d.SharedNotes == nil {
@@ -363,6 +391,9 @@ type issueInput struct {
 	CycleID        *int64           `json:"cycle_id"`
 	Cycle          string           `json:"cycle"` // current | next | none
 	ParentID       *json.RawMessage `json:"parent_id"`
+	IsEpic         *bool            `json:"is_epic"`
+	EpicID         *json.RawMessage `json:"epic_id"` // the epic's id or identifier; null, 0 or "none" = out of its epic
+	Epic           *json.RawMessage `json:"epic"`    // the same as epic_id (Pocket AI's tools)
 	DueDate        *string          `json:"due_date"`
 	LabelIDs       *[]int64         `json:"label_ids"`
 	AddLabelIDs    []int64          `json:"add_label_ids"`
@@ -653,6 +684,10 @@ func (s *Server) applyIssueInput(ctx context.Context, a *access, who actor, team
 		}
 		is.LabelIDs = keep
 		is.CycleID = nil
+		if is.EpicID != nil { // an epic holds issues of its own team
+			rec("epic", idStr(is.EpicID), "", names.issue(is.EpicID), "")
+			is.EpicID = nil
+		}
 		if is.AssigneeID != nil && s.store.TeamRole(ctx, target.ID, *is.AssigneeID) == "" {
 			is.AssigneeID = nil
 		}
@@ -805,6 +840,24 @@ func (s *Server) applyIssueInput(ctx context.Context, a *access, who actor, team
 		rec("cycle", idStr(is.CycleID), idStr(next), names.cycle(is.CycleID), names.cycle(next))
 		is.CycleID = next
 	}
+	if in.Epic != nil && in.EpicID == nil {
+		in.EpicID = in.Epic
+	}
+	if in.IsEpic != nil && *in.IsEpic != is.IsEpic {
+		rec("is_epic", strconv.FormatBool(is.IsEpic), strconv.FormatBool(*in.IsEpic), "", "")
+		is.IsEpic = *in.IsEpic
+		if is.IsEpic { // an epic stands on its own: in no other epic, no one's sub-issue
+			if is.EpicID != nil {
+				rec("epic", idStr(is.EpicID), "", names.issue(is.EpicID), "")
+				is.EpicID = nil
+			}
+			if is.ParentID != nil {
+				rec("parent", idStr(is.ParentID), "", names.issue(is.ParentID), "")
+				is.ParentID = nil
+			}
+			in.EpicID, in.ParentID = nil, nil
+		}
+	}
 	if in.ParentID != nil {
 		var next *int64
 		raw := strings.Trim(strings.TrimSpace(string(*in.ParentID)), `"`)
@@ -817,7 +870,15 @@ func (s *Server) applyIssueInput(ctx context.Context, a *access, who actor, team
 			if err != nil || a.teams[p.TeamID] == "" || p.DeletedAt != nil {
 				return nil, badRequest("unknown parent issue")
 			}
-			if !creating {
+			if is.IsEpic {
+				return nil, badRequest("an epic can't be a sub-issue")
+			}
+			if p.IsEpic && in.EpicID == nil { // "parent" an epic = put it into the epic
+				r := json.RawMessage(strconv.FormatInt(p.ID, 10))
+				in.EpicID = &r
+				p = nil
+			}
+			if p != nil && !creating {
 				// No loops: the new parent may not be the issue or one of its descendants.
 				for cur := p; cur != nil; {
 					if cur.ID == is.ID {
@@ -829,13 +890,46 @@ func (s *Server) applyIssueInput(ctx context.Context, a *access, who actor, team
 					cur, _ = s.store.GetIssue(ctx, *cur.ParentID, a.uid)
 				}
 			}
-			next = ptr(p.ID)
-			if creating && is.ProjectID == nil && p.ProjectID != nil {
-				is.ProjectID = p.ProjectID
+			if p == nil {
+				next = is.ParentID
+			} else {
+				next = ptr(p.ID)
+				if creating && is.ProjectID == nil && p.ProjectID != nil {
+					is.ProjectID = p.ProjectID
+				}
 			}
 		}
 		rec("parent", idStr(is.ParentID), idStr(next), names.issue(is.ParentID), names.issue(next))
 		is.ParentID = next
+	}
+	if in.EpicID != nil {
+		var next *int64
+		raw := strings.Trim(strings.TrimSpace(string(*in.EpicID)), `"`)
+		if raw != "" && raw != "null" && raw != "0" && !strings.EqualFold(raw, "none") {
+			if is.IsEpic {
+				return nil, badRequest("an epic can't be inside another epic")
+			}
+			eid, err := s.issueID(ctx, raw)
+			if err != nil {
+				return nil, badRequest("unknown epic")
+			}
+			e, err := s.store.GetIssue(ctx, eid, a.uid)
+			if err != nil || a.teams[e.TeamID] == "" || e.DeletedAt != nil {
+				return nil, badRequest("unknown epic")
+			}
+			if !e.IsEpic {
+				return nil, badRequest(e.Identifier + " is not an epic")
+			}
+			if e.TeamID != team.ID {
+				return nil, badRequest("an epic holds issues of its own team; " + e.Identifier + " is in another team")
+			}
+			next = ptr(e.ID)
+			if creating && is.ProjectID == nil && e.ProjectID != nil {
+				is.ProjectID = e.ProjectID
+			}
+		}
+		rec("epic", idStr(is.EpicID), idStr(next), names.issue(is.EpicID), names.issue(next))
+		is.EpicID = next
 	}
 	if in.DueDate != nil {
 		d := strings.TrimSpace(*in.DueDate)
@@ -1148,6 +1242,11 @@ func (s *Server) updateIssue(ctx context.Context, a *access, who actor, is *stor
 		return nil, err
 	}
 	s.afterIssueUpdate(ctx, who, &before, fresh, hist)
+	if before.IsEpic != fresh.IsEpic {
+		s.epicSwitched(ctx, a, who, fresh)
+	} else if fresh.IsEpic && before.TeamID != fresh.TeamID {
+		_ = s.store.LeaveEpic(ctx, fresh.ID, fresh.TeamID) // its issues stay with their team
+	}
 	return fresh, nil
 }
 
@@ -1203,6 +1302,9 @@ func (s *Server) afterIssueCreate(ctx context.Context, who actor, is *store.Issu
 			Title: who.name + " mentioned you in " + is.Identifier, Body: is.Title}, link)
 	}
 	s.send(ctx, change{Kind: "issue", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}, ActorID: who.id})
+	if is.IsEpic {
+		s.send(ctx, change{Kind: "epic", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}, ActorID: who.id})
+	}
 	s.webhook(is.TeamID, "issue.created", is)
 }
 
@@ -1244,6 +1346,9 @@ func (s *Server) afterIssueUpdate(ctx context.Context, who actor, before, is *st
 		go s.syncLinkedTasks(context.WithoutCancel(ctx), is, is.StateType == "completed")
 	}
 	s.send(ctx, change{Kind: "issue", TeamIDs: teams, IDs: []int64{is.ID}, ActorID: who.id})
+	if is.IsEpic || before.IsEpic { // the epic lists (pickers, filters) change with it
+		s.send(ctx, change{Kind: "epic", TeamIDs: teams, IDs: []int64{is.ID}, ActorID: who.id})
+	}
 	event := "issue.updated"
 	if is.StateType == "completed" && before.StateType != "completed" {
 		event = "issue.completed"
@@ -1332,6 +1437,9 @@ func (s *Server) trashIssue(ctx context.Context, who actor, is *store.Issue) err
 		s.completeWaitingParent(ctx, *is.ParentID) // the last open sub-issue went to the trash
 	}
 	s.send(ctx, change{Kind: "issue", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}, ActorID: who.id})
+	if is.IsEpic {
+		s.send(ctx, change{Kind: "epic", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}, ActorID: who.id})
+	}
 	s.webhook(is.TeamID, "issue.deleted", map[string]any{"id": is.ID, "identifier": is.Identifier, "title": is.Title})
 	return nil
 }
@@ -1348,6 +1456,9 @@ func (s *Server) handleRestoreIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.changed(r, "issue", []int64{is.TeamID}, is.ID)
+	if is.IsEpic {
+		s.changed(r, "epic", []int64{is.TeamID}, is.ID)
+	}
 	fresh, _ := s.store.GetIssue(r.Context(), is.ID, me(r))
 	writeJSON(w, http.StatusOK, fresh)
 }

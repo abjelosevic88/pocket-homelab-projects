@@ -49,6 +49,9 @@
 - Teams with their own workflow (Triage → Backlog → Todo → In Progress → In Review → Done), identifiers like
   `WEB-12` that keep working after a move, priorities, estimates (points or T-shirt sizes), due dates, labels with
   groups, sub-issues, relations (blocks, related, duplicate), people from your address book on an issue.
+- **Epics**: an issue that holds other issues of its team, for one bigger piece of work (project → epic → issue →
+  sub-issue). Its page lists them with a progress bar; every issue has an Epic field; lists group and filter by epic;
+  each team has an Epics tab. "Make it an epic" turns an issue with sub-issues into one (they become its issues).
 - A list grouped and sorted any way you like, and a **kanban board** with drag and drop (mouse and touch) and
   swimlanes. Filters for everything, saved as personal or team views. Bulk edits, keyboard shortcuts for all of it,
   ⌘K to find and do anything.

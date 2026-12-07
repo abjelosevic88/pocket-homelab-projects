@@ -56,11 +56,27 @@ export function SubIssues({ issue, canEdit, onChanged, breakdownRef }: { issue: 
     setCreating(true)
     let n = 0
     try {
-      for (const s of ai.filter(x => x.on)) { await api.post(`${V1}/issues`, { team_id: issue.team_id, title: s.title, description: s.description, parent_id: issue.id }); n++ }
-      toast(`Created ${n} sub-issue${n === 1 ? '' : 's'}`)
+      for (const s of ai.filter(x => x.on)) { await api.post(`${V1}/issues`, { team_id: issue.team_id, title: s.title, description: s.description, ...(asEpic ? { epic_id: issue.id } : { parent_id: issue.id }) }); n++ }
+      toast(`Created ${n} ${asEpic ? 'issue' : 'sub-issue'}${n === 1 ? '' : 's'}${asEpic ? ' in the epic' : ''}`)
       setAi(null); changed(issue); onChanged()
     } catch (e) { toast((e as Error).message, 'err'); onChanged() } finally { setCreating(false) }
   }
+  // An epic keeps its issues in "Issues in this epic"; here only Pocket AI's
+  // break-down shows (its suggestions become the epic's issues).
+  const asEpic = issue.is_epic
+  const aiBlocks = <>
+    {aiBusy && <div className="ai-suggest ai-thinking"><span className="code-pulse" />Pocket AI is breaking this down into {asEpic ? 'issues' : 'sub-issues'}…</div>}
+    {ai && ai.length > 0 && <div className="ai-suggest">
+      <div className="row small" style={{ fontWeight: 600, marginBottom: 4 }}><Icon name="sparkles" size={14} />Suggested {asEpic ? 'issues for the epic' : 'sub-issues'}</div>
+      {ai.map((s, i) => <label key={i} className="ai-suggest-item"><input type="checkbox" checked={s.on} onChange={e => setAi(ai.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)))} />
+        <span>{s.title}{s.description && <small>{s.description}</small>}</span></label>)}
+      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
+        <button type="button" className="btn ghost sm" onClick={() => setAi(null)}>Dismiss</button>
+        <button type="button" className="btn primary sm" disabled={creating || !ai.some(x => x.on)} onClick={createAi}>{creating ? 'Creating…' : `Create ${ai.filter(x => x.on).length}`}</button>
+      </div>
+    </div>}
+  </>
+  if (asEpic && !subs.length) return <section ref={section} hidden={!aiBusy && !ai?.length}>{aiBlocks}</section>
   if (!subs.length && !canEdit) return null
   return (
     <section className="ip-sec" ref={section}>
@@ -79,17 +95,67 @@ export function SubIssues({ issue, canEdit, onChanged, breakdownRef }: { issue: 
             onBlur={() => { if (!title.trim()) setAdding(false) }} />
         </div>}
       </div>}
-      {canEdit && !adding && <button type="button" className="btn ghost sm" style={{ marginTop: subs.length ? 6 : 0, color: 'var(--muted)' }} onClick={() => setAdding(true)}><Icon name="plus" size={14} />Add sub-issue</button>}
-      {aiBusy && <div className="ai-suggest ai-thinking"><span className="code-pulse" />Pocket AI is breaking this down into sub-issues…</div>}
-      {ai && ai.length > 0 && <div className="ai-suggest">
-        <div className="row small" style={{ fontWeight: 600, marginBottom: 4 }}><Icon name="sparkles" size={14} />Suggested sub-issues</div>
-        {ai.map((s, i) => <label key={i} className="ai-suggest-item"><input type="checkbox" checked={s.on} onChange={e => setAi(ai.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)))} />
-          <span>{s.title}{s.description && <small>{s.description}</small>}</span></label>)}
-        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
-          <button type="button" className="btn ghost sm" onClick={() => setAi(null)}>Dismiss</button>
-          <button type="button" className="btn primary sm" disabled={creating || !ai.some(x => x.on)} onClick={createAi}>{creating ? 'Creating…' : `Create ${ai.filter(x => x.on).length}`}</button>
-        </div>
+      {canEdit && !adding && !asEpic && <button type="button" className="btn ghost sm" style={{ marginTop: subs.length ? 6 : 0, color: 'var(--muted)' }} onClick={() => setAdding(true)}><Icon name="plus" size={14} />Add sub-issue</button>}
+      {aiBlocks}
+    </section>
+  )
+}
+
+// ---------- an epic's issues ----------
+
+/** The issues an epic holds (its team's issues with epic_id = it): progress,
+ *  a quick add, "Add existing issue…" and taking one out. */
+export function EpicIssues({ issue, canEdit, onChanged }: { issue: IssueDetail; canEdit: boolean; onChanged: () => void }) {
+  const { toast } = useToast()
+  const [title, setTitle] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [pick, setPick] = useState<Anchor | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const list = issue.epic_issues || []
+  const done = list.filter(s => s.state_type === 'completed' || s.state_type === 'canceled').length
+  const pct = list.length ? Math.round((done / list.length) * 100) : 0
+  const add = async () => {
+    if (!title.trim()) return
+    try {
+      await api.post(`${V1}/issues`, { team_id: issue.team_id, title: title.trim(), epic_id: issue.id, project_id: issue.project_id || 0, cycle_id: issue.cycle_id || 0 })
+      setTitle(''); changed(issue); onChanged()
+      requestAnimationFrame(() => input.current?.focus())
+    } catch (e) { toast((e as Error).message, 'err') }
+  }
+  const move = async (is: Issue, into: boolean) => {
+    try {
+      await api.patch(`${V1}/issues/${is.id}`, { epic_id: into ? issue.id : 0 })
+      emitChange({ kind: 'issue', team_ids: [issue.team_id], ids: [is.id, issue.id] }); onChanged()
+      toast(into ? `${is.identifier} is now in ${issue.identifier}` : `${is.identifier} left ${issue.identifier}`, 'ok', { label: 'Undo', run: async () => {
+        await api.patch(`${V1}/issues/${is.id}`, { epic_id: into ? (is.epic_id || 0) : issue.id })
+        emitChange({ kind: 'issue', team_ids: [issue.team_id], ids: [is.id, issue.id] }); onChanged()
+      } })
+    } catch (e) { toast((e as Error).message, 'err') }
+  }
+  return (
+    <section className="ip-sec">
+      <div className="ip-sec-head">
+        <h3>Issues in this epic {list.length > 0 && <span className="ip-sub-progress"><ProgressRing percent={pct} size={14} />{done}/{list.length}</span>}</h3>
+        <span className="spacer" />
+        {canEdit && <>
+          <button type="button" className="btn ghost icon-only sm" aria-label="Add an existing issue" title="Add an existing issue…" onClick={e => setPick(rectOf(e.currentTarget))}><Icon name="link" size={15} /></button>
+          <button type="button" className="btn ghost icon-only sm" aria-label="New issue in this epic with all fields" title="New issue in this epic…" onClick={() => openCreateIssue({ team_id: issue.team_id, epic_id: issue.id, epic_identifier: issue.identifier, project_id: issue.project_id, cycle_id: issue.cycle_id })}><Icon name="plus" size={15} /></button>
+        </>}
+      </div>
+      {list.length > 0 && <div className="epic-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${pct}% done`}><span style={{ width: `${pct}%` }} /></div>}
+      {(list.length > 0 || adding) && <div className="ip-box">
+        {list.map(s => <IssueRow key={s.id} issue={s} properties={['status', 'id', 'priority', 'sub_issues', 'due', 'assignee']} onUpdated={onChanged}
+          extra={canEdit ? <button type="button" className="btn ghost icon-only xs" title={`Take ${s.identifier} out of the epic`} aria-label={`Take ${s.identifier} out of the epic`} onClick={() => move(s, false)}><Icon name="x" size={13} /></button> : undefined} />)}
+        {canEdit && adding && <div className="ip-add-row"><Icon name="plus" size={14} className="faint" />
+          <input ref={input} autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Issue title, Enter to add" aria-label="New issue in this epic"
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add() } if (e.key === 'Escape') { e.stopPropagation(); setAdding(false); setTitle('') } }}
+            onBlur={() => { if (!title.trim()) setAdding(false) }} />
+        </div>}
       </div>}
+      {!list.length && !adding && <p className="faint small" style={{ margin: '0 0 6px' }}>An epic holds the issues of one bigger piece of work. Add new ones here, or move existing issues in from their Epic field.</p>}
+      {canEdit && !adding && <button type="button" className="btn ghost sm" style={{ marginTop: list.length ? 6 : 0, color: 'var(--muted)' }} onClick={() => setAdding(true)}><Icon name="plus" size={14} />Add issue</button>}
+      {pick && <IssueSearchPicker anchor={pick} title={`Add to ${issue.identifier}`} teamId={issue.team_id} exclude={[issue.id, ...list.map(s => s.id)]}
+        onPick={o => { if (o.team_id !== issue.team_id) { toast('An epic holds issues of its own team', 'err'); return } if (o.is_epic) { toast(`${o.identifier} is an epic itself`, 'err'); return } move(o, true) }} onClose={() => setPick(null)} />}
     </section>
   )
 }

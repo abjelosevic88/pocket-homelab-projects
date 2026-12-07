@@ -29,6 +29,8 @@ type IssueFilter struct {
 	CycleIDs       []int64  `json:"cycle_ids,omitempty"` // 0 = no cycle
 	Cycle          string   `json:"cycle,omitempty"`     // current | next | previous (per team)
 	ParentID       int64    `json:"parent_id,omitempty"`
+	EpicIDs        []int64  `json:"epic_ids,omitempty"` // 0 = in no epic
+	Epics          string   `json:"epics,omitempty"`    // only | hide
 	TopLevel       bool     `json:"top_level,omitempty"`
 	Due            string   `json:"due,omitempty"` // overdue | today | week | month | none | any
 	DueFrom        string   `json:"due_from,omitempty"`
@@ -59,27 +61,38 @@ const issueSelect = `SELECT i.id, i.team_id, i.number, t.key, i.title, i.descrip
 	i.source_ref, i.source_url, i.created_at, i.updated_at, i.started_at, i.completed_at, i.canceled_at, i.archived_at, i.deleted_at,
 	(SELECT COUNT(1) FROM issues c WHERE c.parent_id = i.id AND c.deleted_at IS NULL),
 	(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.parent_id = i.id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled')),
+	i.is_epic, CASE WHEN e.id IS NULL THEN NULL ELSE i.epic_id END, COALESCE(e.number, 0), COALESCE(e.title, ''),
+	CASE WHEN i.is_epic = 1 THEN (SELECT COUNT(1) FROM issues c WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL) ELSE 0 END,
+	CASE WHEN i.is_epic = 1 THEN (SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled')) ELSE 0 END,
 	(SELECT COUNT(1) FROM comments cm WHERE cm.issue_id = i.id AND cm.deleted_at IS NULL),
 	(SELECT COUNT(1) FROM attachments a WHERE a.issue_id = i.id),
 	(SELECT COUNT(1) FROM issue_relations r JOIN issues b ON b.id = r.issue_id JOIN workflow_states bs ON bs.id = b.state_id
 		WHERE r.related_id = i.id AND r.type = 'blocks' AND b.deleted_at IS NULL AND bs.type NOT IN ('completed','canceled')),
 	(SELECT COUNT(1) FROM issue_relations r WHERE r.issue_id = i.id AND r.type = 'blocks'),
 	EXISTS (SELECT 1 FROM issue_subscribers su WHERE su.issue_id = i.id AND su.user_id = ?)
-	FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id`
+	FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id ` + epicJoin
+
+// epicJoin finds an issue's epic: only a live epic of the same team counts
+// (an epic moved to another team or trashed no longer holds it).
+const epicJoin = `LEFT JOIN issues e ON e.id = i.epic_id AND e.team_id = i.team_id AND e.is_epic = 1 AND e.deleted_at IS NULL`
 
 func scanIssue(row interface{ Scan(...any) error }) (*Issue, error) {
 	var is Issue
 	var key string
 	var est sql.NullFloat64
-	var assignee, creator, project, milestone, cycle, parent sql.NullInt64
+	var assignee, creator, project, milestone, cycle, parent, epic sql.NullInt64
+	var epicNumber int64
 	var started, completed, canceled, archived, deleted sql.NullString
 	if err := row.Scan(&is.ID, &is.TeamID, &is.Number, &key, &is.Title, &is.Description, &is.StateID, &is.StateType, &is.Priority, &est,
 		&assignee, &creator, &project, &milestone, &cycle, &parent, &is.DueDate, &is.SortOrder, &is.SnoozedUntil, &is.SourceApp,
 		&is.SourceRef, &is.SourceURL, &is.CreatedAt, &is.UpdatedAt, &started, &completed, &canceled, &archived, &deleted,
-		&is.SubTotal, &is.SubDone, &is.Comments, &is.Attachments, &is.BlockedBy, &is.Blocking, &is.Subscribed); err != nil {
+		&is.SubTotal, &is.SubDone, &is.IsEpic, &epic, &epicNumber, &is.EpicTitle, &is.EpicTotal, &is.EpicDone, &is.Comments, &is.Attachments, &is.BlockedBy, &is.Blocking, &is.Subscribed); err != nil {
 		return nil, notFound(err)
 	}
 	is.Identifier = key + "-" + strconv.FormatInt(is.Number, 10)
+	if is.EpicID = nullI64(epic); is.EpicID != nil {
+		is.EpicIdentifier = key + "-" + strconv.FormatInt(epicNumber, 10)
+	}
 	is.Estimate = nullF64(est)
 	is.AssigneeID, is.CreatorID, is.ProjectID = nullI64(assignee), nullI64(creator), nullI64(project)
 	is.MilestoneID, is.CycleID, is.ParentID = nullI64(milestone), nullI64(cycle), nullI64(parent)
@@ -259,6 +272,29 @@ func (s *Store) ListIssues(ctx context.Context, f IssueFilter) ([]*Issue, int, e
 	if f.TopLevel {
 		add(`i.parent_id IS NULL`)
 	}
+	if len(f.EpicIDs) > 0 { // 0 = in no (live) epic
+		var cond []string
+		var vals []int64
+		for _, id := range f.EpicIDs {
+			if id == 0 {
+				cond = append(cond, `e.id IS NULL`)
+			} else {
+				vals = append(vals, id)
+			}
+		}
+		if len(vals) > 0 {
+			q, a := inInts(vals)
+			cond = append(cond, `i.epic_id IN (`+q+`)`)
+			args = append(args, a...)
+		}
+		where = append(where, `(`+strings.Join(cond, ` OR `)+`)`)
+	}
+	switch f.Epics {
+	case "only":
+		add(`i.is_epic = 1`)
+	case "hide":
+		add(`i.is_epic = 0`)
+	}
 	today := f.Today
 	if today == "" {
 		today = time.Now().Format("2006-01-02")
@@ -332,7 +368,7 @@ func (s *Store) ListIssues(ctx context.Context, f IssueFilter) ([]*Issue, int, e
 	cond := strings.Join(where, " AND ")
 
 	var total int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM issues i JOIN workflow_states ws ON ws.id = i.state_id WHERE `+cond, args...).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM issues i JOIN workflow_states ws ON ws.id = i.state_id `+epicJoin+` WHERE `+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := `i.sort_order, i.id DESC`
@@ -442,11 +478,11 @@ func (s *Store) CreateIssue(ctx context.Context, is *Issue, actorID int64, actor
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO issues (team_id, number, title, description, state_id, priority, estimate, assignee_id, creator_id,
-		project_id, milestone_id, cycle_id, parent_id, due_date, sort_order, snoozed_until, source_app, source_ref, source_url, template_id,
+		project_id, milestone_id, cycle_id, parent_id, is_epic, epic_id, due_date, sort_order, snoozed_until, source_app, source_ref, source_url, template_id,
 		created_at, updated_at, started_at, completed_at, canceled_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		is.TeamID, is.Number, is.Title, is.Description, is.StateID, is.Priority, ptrF(is.Estimate), ptrArg(is.AssigneeID), ptrArg(is.CreatorID),
-		ptrArg(is.ProjectID), ptrArg(is.MilestoneID), ptrArg(is.CycleID), ptrArg(is.ParentID), is.DueDate, is.SortOrder, is.SnoozedUntil,
+		ptrArg(is.ProjectID), ptrArg(is.MilestoneID), ptrArg(is.CycleID), ptrArg(is.ParentID), is.IsEpic, ptrArg(is.EpicID), is.DueDate, is.SortOrder, is.SnoozedUntil,
 		is.SourceApp, is.SourceRef, is.SourceURL, nil, now, now, is.StartedAt, is.CompletedAt, is.CanceledAt)
 	if err != nil {
 		return err
@@ -535,10 +571,10 @@ func (s *Store) UpdateIssue(ctx context.Context, is *Issue, prevType string, his
 	}
 	is.UpdatedAt = Now()
 	if _, err := tx.ExecContext(ctx, `UPDATE issues SET team_id = ?, number = ?, title = ?, description = ?, state_id = ?, priority = ?, estimate = ?,
-		assignee_id = ?, project_id = ?, milestone_id = ?, cycle_id = ?, parent_id = ?, due_date = ?, sort_order = ?, snoozed_until = ?,
+		assignee_id = ?, project_id = ?, milestone_id = ?, cycle_id = ?, parent_id = ?, is_epic = ?, epic_id = ?, due_date = ?, sort_order = ?, snoozed_until = ?,
 		updated_at = ?, started_at = ?, completed_at = ?, canceled_at = ?, archived_at = ? WHERE id = ?`,
 		is.TeamID, is.Number, is.Title, is.Description, is.StateID, is.Priority, ptrF(is.Estimate), ptrArg(is.AssigneeID),
-		ptrArg(is.ProjectID), ptrArg(is.MilestoneID), ptrArg(is.CycleID), ptrArg(is.ParentID), is.DueDate, is.SortOrder, is.SnoozedUntil,
+		ptrArg(is.ProjectID), ptrArg(is.MilestoneID), ptrArg(is.CycleID), ptrArg(is.ParentID), is.IsEpic, ptrArg(is.EpicID), is.DueDate, is.SortOrder, is.SnoozedUntil,
 		is.UpdatedAt, is.StartedAt, is.CompletedAt, is.CanceledAt, is.ArchivedAt, is.ID); err != nil {
 		return err
 	}
@@ -786,6 +822,54 @@ func (s *Store) DeleteRelation(ctx context.Context, id int64) error {
 	return err
 }
 
+// LeaveEpic takes an epic's issues outside teamID out of it (the epic moved
+// to another team; an epic holds issues of its own team).
+func (s *Store) LeaveEpic(ctx context.Context, epicID, teamID int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE issues SET epic_id = NULL WHERE epic_id = ? AND team_id <> ?`, epicID, teamID)
+	return err
+}
+
+// EpicRef is the little the pickers and filters need of an epic.
+type EpicRef struct {
+	ID         int64  `json:"id"`
+	TeamID     int64  `json:"team_id"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	StateID    int64  `json:"state_id"`
+	StateType  string `json:"state_type"`
+	Total      int    `json:"total"`
+	Done       int    `json:"done"`
+}
+
+// Epics lists the live, unarchived epics of the teams.
+func (s *Store) Epics(ctx context.Context, teamIDs []int64) ([]EpicRef, error) {
+	out := []EpicRef{}
+	if len(teamIDs) == 0 {
+		return out, nil
+	}
+	q, args := inInts(teamIDs)
+	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, ws.type,
+		(SELECT COUNT(1) FROM issues c WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL),
+		(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled'))
+		FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id
+		WHERE i.is_epic = 1 AND i.deleted_at IS NULL AND i.archived_at IS NULL AND i.team_id IN (`+q+`) ORDER BY t.key, i.number`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e EpicRef
+		var key string
+		var num int64
+		if err := rows.Scan(&e.ID, &e.TeamID, &key, &num, &e.Title, &e.StateID, &e.StateType, &e.Total, &e.Done); err != nil {
+			return nil, err
+		}
+		e.Identifier = key + "-" + strconv.FormatInt(num, 10)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // IssueRefs loads small references for ids (access is the caller's business).
 func (s *Store) IssueRefs(ctx context.Context, ids []int64) (map[int64]IssueRef, error) {
 	out := map[int64]IssueRef{}
@@ -793,7 +877,7 @@ func (s *Store) IssueRefs(ctx context.Context, ids []int64) (map[int64]IssueRef,
 		return out, nil
 	}
 	q, args := inInts(ids)
-	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, t.key, i.number, i.title, i.team_id, i.state_id, ws.type, i.priority FROM issues i
+	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, t.key, i.number, i.title, i.team_id, i.state_id, ws.type, i.priority, i.is_epic FROM issues i
 		JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id WHERE i.id IN (`+q+`) AND i.deleted_at IS NULL`, args...)
 	if err != nil {
 		return nil, err
@@ -803,7 +887,7 @@ func (s *Store) IssueRefs(ctx context.Context, ids []int64) (map[int64]IssueRef,
 		var r IssueRef
 		var key string
 		var num int64
-		if err := rows.Scan(&r.ID, &key, &num, &r.Title, &r.TeamID, &r.StateID, &r.StateType, &r.Priority); err != nil {
+		if err := rows.Scan(&r.ID, &key, &num, &r.Title, &r.TeamID, &r.StateID, &r.StateType, &r.Priority, &r.IsEpic); err != nil {
 			return nil, err
 		}
 		r.Identifier = key + "-" + strconv.FormatInt(num, 10)

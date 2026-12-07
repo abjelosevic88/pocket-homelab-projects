@@ -10,7 +10,7 @@ import { ago } from '../../lib/format'
 import type { GroupKey, Issue } from '../../lib/types'
 import { Icon } from '../icons'
 import { DueChip, PersonAvatar, PriorityIcon, ProjectMark, ProgressRing, StatusIcon, useStateProgress } from '../issue-bits'
-import { useIssueActions } from '../IssueRow'
+import { EpicBadge, useIssueActions } from '../IssueRow'
 import { LabelChips, type Prop } from '../pickers'
 import { rectOf } from '../ui'
 import { AIMark } from '../issue/AIMark'
@@ -58,6 +58,8 @@ export function IssueCard({ issue, properties, groupBy, selected, focused, onTog
         {has('estimate') && issue.estimate !== null && <span className="ic-chip" title="Estimate"><Icon name="triangle" size={11} />{estimateLabel(team?.estimate_scale, issue.estimate)}</span>}
         {has('sub_issues') && issue.sub_total > 0 && <span className="ic-chip" title={`${issue.sub_done} of ${issue.sub_total} sub-issues done`}><ProgressRing percent={(issue.sub_done / issue.sub_total) * 100} size={13} />{issue.sub_done}/{issue.sub_total}</span>}
         {has('comments') && issue.comments > 0 && <span className="ic-chip"><Icon name="message" size={12} />{issue.comments}</span>}
+        {issue.is_epic && <EpicBadge issue={issue} />}
+        {has('epic') && issue.epic_id && groupBy !== 'epic' && <span className="ic-chip proj" title={`Epic ${issue.epic_identifier} ${issue.epic_title || ''}`}><Icon name="epic" size={11} className="epic-mark" /><span className="ellipsis">{issue.epic_title}</span></span>}
         {has('project') && project && groupBy !== 'project' && <span className="ic-chip proj" title={project.name}><ProjectMark icon={project.icon} color={project.color} size={12} /><span className="ellipsis">{project.name}</span></span>}
         {has('cycle') && issue.cycle_id && groupBy !== 'cycle' && <span className="ic-chip"><Icon name="cycle" size={12} />{(() => { const c = app.cycle(issue.cycle_id); return c ? c.name || `Cycle ${c.number}` : '' })()}</span>}
         {has('labels') && issue.label_ids.length > 0 && <LabelChips ids={issue.label_ids} max={3} />}

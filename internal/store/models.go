@@ -257,6 +257,8 @@ type Issue struct {
 	MilestoneID  *int64   `json:"milestone_id"`
 	CycleID      *int64   `json:"cycle_id"`
 	ParentID     *int64   `json:"parent_id"`
+	IsEpic       bool     `json:"is_epic"`
+	EpicID       *int64   `json:"epic_id"`
 	DueDate      string   `json:"due_date"`
 	SortOrder    float64  `json:"sort_order"`
 	SnoozedUntil string   `json:"snoozed_until"`
@@ -275,6 +277,11 @@ type Issue struct {
 	LabelIDs    []int64 `json:"label_ids"`
 	SubTotal    int     `json:"sub_total"`
 	SubDone     int     `json:"sub_done"`
+	// The epic this issue is in (same team), and for an epic its issues.
+	EpicIdentifier string `json:"epic_identifier,omitempty"`
+	EpicTitle      string `json:"epic_title,omitempty"`
+	EpicTotal      int    `json:"epic_total"`
+	EpicDone       int    `json:"epic_done"`
 	Comments    int     `json:"comments"`
 	Attachments int     `json:"attachments"`
 	BlockedBy   int     `json:"blocked_by"`
@@ -395,6 +402,7 @@ type IssueRef struct {
 	StateID    int64  `json:"state_id"`
 	StateType  string `json:"state_type"`
 	Priority   int    `json:"priority"`
+	IsEpic     bool   `json:"is_epic,omitempty"`
 }
 
 // ProjectRef is the little a link needs of a project.

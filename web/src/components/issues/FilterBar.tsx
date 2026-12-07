@@ -10,7 +10,7 @@ import { PersonAvatar, PriorityIcon, ProjectMark, StatusIcon } from '../issue-bi
 import { PickerMenu, type PickItem } from '../pickers'
 import { type Anchor, Menu, rectOf } from '../ui'
 
-export type FilterKey = 'status' | 'assignee' | 'creator' | 'priority' | 'labels' | 'project' | 'milestone' | 'cycle' | 'due' | 'updated' | 'blocked' | 'subscribed' | 'archived'
+export type FilterKey = 'status' | 'assignee' | 'creator' | 'priority' | 'labels' | 'project' | 'epic' | 'milestone' | 'cycle' | 'due' | 'updated' | 'blocked' | 'subscribed' | 'archived'
 type V = string | number
 
 const DUE_LABEL: Record<string, string> = { overdue: 'Overdue', today: 'Due today', week: 'Due this week', month: 'Due this month', none: 'No due date', any: 'Has a due date' }
@@ -26,6 +26,7 @@ export const FILTER_META: { key: FilterKey; label: string; icon: string }[] = [
   { key: 'priority', label: 'Priority', icon: 'bar-chart' },
   { key: 'labels', label: 'Labels', icon: 'tag' },
   { key: 'project', label: 'Project', icon: 'briefcase' },
+  { key: 'epic', label: 'Epic', icon: 'epic' },
   { key: 'milestone', label: 'Milestone', icon: 'diamond' },
   { key: 'cycle', label: 'Cycle', icon: 'cycle' },
   { key: 'due', label: 'Due date', icon: 'calendar' },
@@ -50,6 +51,7 @@ export function useFilterModel(teamIds: number[]) {
   const tids = new Set(teams.map(t => t.id))
   const projects = app.projects.filter(p => p.team_ids.some(id => tids.has(id)))
   const pids = new Set(projects.map(p => p.id))
+  const epics = app.epics.filter(e => tids.has(e.team_id))
 
   const items = (k: FilterKey): PickItem<V>[] => {
     switch (k) {
@@ -61,6 +63,7 @@ export function useFilterModel(teamIds: number[]) {
       case 'priority': return [1, 2, 3, 4, 0].map(p => ({ value: p, label: priorityLabel(p), icon: <PriorityIcon priority={p} /> }))
       case 'labels': return teams.flatMap(t => (t.labels || []).filter(l => !l.is_group).map(l => ({ value: l.id, label: l.name, icon: <span className="dot" style={{ background: l.color }} />, group: teams.length > 1 ? t.name : undefined })))
       case 'project': return [{ value: 0, label: 'No project', icon: <Icon name="x" size={13} /> }, ...projects.map(p => ({ value: p.id, label: p.name, icon: <ProjectMark icon={p.icon} color={p.color} size={14} /> }))]
+      case 'epic': return [{ value: 0, label: 'No epic', icon: <Icon name="x" size={13} /> }, ...epics.map(e => ({ value: e.id, label: e.title, icon: <Icon name="epic" size={13} className="epic-mark" />, hint: e.identifier, keywords: e.identifier, group: teams.length > 1 ? app.team(e.team_id)?.name : undefined }))]
       case 'milestone': return (app.boot?.milestones || []).filter(m => pids.has(m.project_id)).map(m => ({ value: m.id, label: m.name, icon: <Icon name="diamond" size={12} />, group: app.project(m.project_id)?.name, hint: m.target_date ? shortDate(m.target_date) : undefined }))
       case 'cycle': return [
         ...Object.entries(CYCLE_REL).map(([v, l]) => ({ value: v, label: l, icon: <Icon name="cycle" size={13} /> })),
@@ -81,6 +84,7 @@ export function useFilterModel(teamIds: number[]) {
       case 'priority': return f.priorities || []
       case 'labels': return f.label_ids || []
       case 'project': return f.project_ids || []
+      case 'epic': return f.epic_ids || []
       case 'milestone': return f.milestone_ids || []
       case 'cycle': return [...(f.cycle ? [f.cycle] : []), ...(f.cycle_ids || [])]
       case 'due': return f.due ? [f.due] : []
@@ -102,6 +106,7 @@ export function useFilterModel(teamIds: number[]) {
       case 'priority': put('priorities', nums); break
       case 'labels': put('label_ids', nums); break
       case 'project': put('project_ids', nums); break
+      case 'epic': put('epic_ids', nums); break
       case 'milestone': put('milestone_ids', nums); break
       case 'cycle': put('cycle', (strs[strs.length - 1] as IssueFilter['cycle']) || undefined); put('cycle_ids', nums); break
       case 'due': put('due', (strs[strs.length - 1] as IssueFilter['due']) || undefined); break
@@ -121,6 +126,7 @@ export function useFilterModel(teamIds: number[]) {
       case 'priority': return vals.map(v => priorityLabel(v as number))
       case 'labels': return vals.map(v => app.label(v as number)?.name || '?')
       case 'project': return vals.map(v => (v === 0 ? 'No project' : app.project(v as number)?.name || '?'))
+      case 'epic': return vals.map(v => (v === 0 ? 'No epic' : app.epic(v as number)?.title || '?'))
       case 'milestone': return vals.map(v => app.milestone(v as number)?.name || '?')
       case 'cycle': return vals.map(v => (typeof v === 'string' ? CYCLE_REL[v] || v : v === 0 ? 'No cycle' : (() => { const c = app.cycle(v); return c ? c.name || `Cycle ${c.number}` : '?' })()))
       case 'due': return vals.map(v => DUE_LABEL[v as string] || String(v))
@@ -193,7 +199,7 @@ export function FilterBar({ filter, onChange, teamIds, extra, on = () => true }:
       {extra}
       {menu && <Menu anchor={menu} width={220} onClose={() => setMenu(null)} items={[
         { heading: 'Filter by' },
-        ...FILTER_META.filter(f => f.key !== 'milestone' || (m.items('milestone').length > 0)).filter(f => f.key !== 'cycle' || m.teams.some(t => t.cycles_enabled)).filter(f => on(f.key))
+        ...FILTER_META.filter(f => f.key !== 'milestone' || (m.items('milestone').length > 0)).filter(f => f.key !== 'epic' || m.items('epic').length > 1).filter(f => f.key !== 'cycle' || m.teams.some(t => t.cycles_enabled)).filter(f => on(f.key))
           .map(f => ({ label: f.label, icon: f.icon, hint: (f.key === 'blocked' || f.key === 'subscribed') && m.get(filter, f.key).length > 0 ? <Icon name="check" size={14} /> : undefined, onSelect: () => open(f.key, menu) })),
       ]} />}
       {pick && <PickerMenu<V> anchor={pick.at} items={m.items(pick.key)} multi={m.multi(pick.key)} selected={m.get(filter, pick.key)}
