@@ -38,8 +38,9 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	people, _ := s.store.SharedPeople(ctx, u.ID)
 	templates, _ := s.store.Templates(ctx, a.ids())
 	st, _ := s.store.GetSettings(ctx, u.ID)
+	epics, _ := s.store.Epics(ctx, a.ids())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": u, "settings": st, "teams": teams, "projects": projects, "milestones": milestones, "cycles": cycles,
+		"user": u, "settings": st, "teams": teams, "projects": projects, "milestones": milestones, "cycles": cycles, "epics": epics,
 		"views": views, "favorites": favorites, "people": people, "templates": templates,
 		"unread": s.store.UnreadCount(ctx, u.ID), "today": s.today(ctx, u.ID), "version": Version,
 		"timer": s.store.RunningTimer(ctx, u.ID), "presets": store.TeamPresets, "core": s.core.Configured(),

@@ -69,6 +69,8 @@ export interface Issue {
   id: number; team_id: number; number: number; identifier: string; title: string; description?: string
   state_id: number; priority: number; estimate: number | null; assignee_id: number | null; creator_id: number | null
   project_id: number | null; milestone_id: number | null; cycle_id: number | null; parent_id: number | null
+  /** An epic holds other issues of its team; epic_id = the epic this issue is in. */
+  is_epic: boolean; epic_id: number | null; epic_identifier?: string; epic_title?: string; epic_total: number; epic_done: number
   due_date: string; sort_order: number; snoozed_until: string; source_app: string; source_ref: string; source_url: string
   created_at: string; updated_at: string; started_at: string | null; completed_at: string | null; canceled_at: string | null
   archived_at: string | null; deleted_at?: string | null
@@ -76,7 +78,9 @@ export interface Issue {
   blocked_by: number; blocking: number; subscribed: boolean
 }
 
-export interface IssueRef { id: number; identifier: string; title: string; team_id: number; state_id: number; state_type: StateType; priority: number }
+export interface IssueRef { id: number; identifier: string; title: string; team_id: number; state_id: number; state_type: StateType; priority: number; is_epic?: boolean }
+/** An open epic of the person's teams (bootstrap): pickers, filters, groups. */
+export interface EpicRef { id: number; team_id: number; identifier: string; title: string; state_id: number; state_type: StateType; total: number; done: number }
 export interface Relation { id: number; issue_id: number; related_id: number; type: 'blocks' | 'related' | 'duplicate'; created_at: string }
 export interface RelationOut extends Relation { kind: 'blocks' | 'blocked_by' | 'related' | 'duplicate' | 'duplicated_by'; issue: IssueRef }
 export interface Reaction { emoji: string; user_ids: number[] }
@@ -100,7 +104,7 @@ export interface History {
   from_value: string; to_value: string; from_label: string; to_label: string; created_at: string
 }
 export interface IssueDetail extends Issue {
-  team: Team; parent: IssueRef | null; sub_issues: Issue[]; relations: RelationOut[]; attachment_list: Attachment[]
+  team: Team; parent: IssueRef | null; sub_issues: Issue[]; epic: IssueRef | null; epic_issues: Issue[]; relations: RelationOut[]; attachment_list: Attachment[]
   contacts: ContactLink[]; comment_list: Comment[]; history: History[]; time_minutes: number; subscriber_ids: number[]; url: string; branch_name: string
   shared_notes: SharedNote[]
 }
@@ -128,6 +132,8 @@ export interface IssueFilter {
   team_ids?: number[]; state_ids?: number[]; state_types?: StateType[]; assignee_ids?: number[]; creator_ids?: number[]
   priorities?: number[]; label_ids?: number[]; label_mode?: 'any' | 'all'; not_label_ids?: number[]; project_ids?: number[]
   milestone_ids?: number[]; cycle_ids?: number[]; cycle?: 'current' | 'next' | 'previous'; parent_id?: number; top_level?: boolean
+  /** 0 = in no epic. */
+  epic_ids?: number[]; epics?: 'only' | 'hide'
   due?: 'overdue' | 'today' | 'week' | 'month' | 'none' | 'any'; due_from?: string; due_to?: string; created_since?: string; updated_since?: string
   /** Rolling window: created, changed, moved or commented on within it. */
   updated_within?: '24h' | '3d' | '7d' | '30d'
@@ -136,7 +142,7 @@ export interface IssueFilter {
   ids?: number[]; snoozed?: '' | 'include'; trash?: boolean
 }
 export type SortKey = 'manual' | 'priority' | 'updated' | 'created' | 'due' | 'title' | 'estimate' | 'identifier'
-export type GroupKey = 'none' | 'state' | 'assignee' | 'priority' | 'project' | 'cycle' | 'label' | 'milestone' | 'team'
+export type GroupKey = 'none' | 'state' | 'assignee' | 'priority' | 'project' | 'cycle' | 'label' | 'milestone' | 'epic' | 'team'
 export interface Display {
   layout?: 'list' | 'board'; group?: GroupKey; sub_group?: GroupKey; sort?: SortKey; show_sub_issues?: boolean
   show_empty_groups?: boolean; properties?: string[]
@@ -171,7 +177,7 @@ export interface SettingsResponse { settings: Settings; has_notify_token: boolea
 export interface TeamPreset { id: string; name: string; description: string; cycles: boolean; estimates: string; triage: boolean; states: { name: string; type: StateType; color: string }[]; labels: { name: string; color: string }[] }
 
 export interface Bootstrap {
-  user: User; settings: Settings; teams: Team[]; projects: Project[]; milestones: Milestone[]; cycles: Cycle[]
+  user: User; settings: Settings; teams: Team[]; projects: Project[]; milestones: Milestone[]; cycles: Cycle[]; epics?: EpicRef[]
   views: View[]; favorites: Favorite[]; people: Person[]; templates: Template[]; unread: number; today: string; version: string
   timer: TimeEntry | null; presets: TeamPreset[]; core: boolean; core_connected?: boolean
 }
@@ -200,7 +206,7 @@ export interface SearchHit { kind: 'doc' | 'shared_note' | 'team_note' | 'team_d
 export interface SearchResult { issues: Issue[]; projects: Project[]; docs: SearchHit[]; comments: SearchHit[] }
 
 /** What the live stream says changed. */
-export interface Change { kind: 'issue' | 'project' | 'team' | 'cycle' | 'comment' | 'notification' | 'view' | 'favorite' | 'timer' | 'remotes' | 'shared'; team_ids?: number[]; ids?: number[]; actor_id?: number }
+export interface Change { kind: 'issue' | 'project' | 'team' | 'cycle' | 'comment' | 'notification' | 'view' | 'favorite' | 'timer' | 'remotes' | 'shared' | 'epic'; team_ids?: number[]; ids?: number[]; actor_id?: number }
 
 /** A team's Pocket AI code conversation settings (instructions = hidden system prompt). */
 export interface TeamAI {

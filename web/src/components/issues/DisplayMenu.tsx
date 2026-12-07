@@ -10,7 +10,7 @@ import { type Anchor, Popover, Segmented, Switch, rectOf } from '../ui'
 export function DisplayButton({ display, onChange, multiTeam, on = () => true, defaults }: { display: ReturnType<typeof displayOf>; onChange: (d: Display) => void; multiTeam: boolean; on?: (field: string) => boolean; defaults?: Display }) {
   const [at, setAt] = useState<Anchor | null>(null)
   const set = (p: Display) => onChange({ ...display, ...p })
-  const groups = (['state', 'assignee', 'priority', 'project', 'label', 'cycle', 'milestone', ...(multiTeam ? ['team' as const] : []), 'none'] as GroupKey[]).filter(g => on(g))
+  const groups = (['state', 'assignee', 'priority', 'project', 'epic', 'label', 'cycle', 'milestone', ...(multiTeam ? ['team' as const] : []), 'none'] as GroupKey[]).filter(g => on(g))
   const sorts = (['manual', 'priority', 'updated', 'created', 'due', 'title', 'estimate', 'identifier'] as SortKey[]).filter(s => on(s))
   const board = display.layout === 'board'
   const props = display.properties

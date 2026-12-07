@@ -208,3 +208,11 @@ input.ci-title { font-size: 19px; font-weight: 650; height: 42px; border: 0; box
 .chip { font-family: inherit; }
 .section-title { font-size: 12px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 8px; }
 .pick-item:hover:not(:disabled), .search-pop .pick-item:focus-visible { background: var(--hover); }
+
+/* epics: an issue that holds other issues of its team */
+.epic-mark { color: #8b5cf6; }
+.epic-chip { cursor: pointer; }
+.epic-badge { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #7c3aed; background: color-mix(in srgb, #8b5cf6 14%, transparent); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+[data-theme="dark"] .epic-badge { color: #c4b5fd; }
+.epic-bar { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; margin: 2px 0 10px; }
+.epic-bar > span { display: block; height: 100%; background: #8b5cf6; border-radius: inherit; transition: width .3s; }

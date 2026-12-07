@@ -59,7 +59,7 @@ export function useLookups(): Lookups {
   const app = useApp()
   return useMemo(() => ({
     teams: app.teams, state: app.state, person: app.person, project: app.project, cycle: app.cycle, milestone: app.milestone, label: app.label, team: app.team,
-    projects: app.projects, cycles: app.cycles, milestones: app.boot?.milestones || [],
+    projects: app.projects, cycles: app.cycles, milestones: app.boot?.milestones || [], epics: app.epics,
   }), [app])
 }
 

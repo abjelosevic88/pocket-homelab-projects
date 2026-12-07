@@ -42,6 +42,7 @@ team ─┬─ workflow states (triage | backlog | unstarted | started | complet
                  ├─ state, priority (0 none, 1 urgent, 2 high, 3 medium, 4 low), estimate, due date
                  ├─ assignee, creator, subscribers, labels, contacts (people from Pocket Contacts)
                  ├─ project → milestone, cycle, parent (sub-issues)
+                 ├─ is_epic / epic_id: an epic holds issues of its own team (not epics, not across teams)
                  ├─ relations (blocks / related / duplicate)
                  ├─ comments (threads, reactions, @mentions), history, attachments, time entries
                  └─ links to Pocket Tasks / Calendar / Notes / Forgejo commits & pull requests

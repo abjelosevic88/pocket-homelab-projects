@@ -49,14 +49,14 @@ including former identifiers after a move or a key change). Shapes are in `web/s
 `none`), `creator_id`, `priority`, `label_id` (+`label_mode=all`), `not_label_id`, `project_id`, `milestone_id`,
 `cycle_id`, `cycle` (current/next/previous), `parent`, `top_level`, `due` (overdue/today/week/month/none/any),
 `due_from`, `due_to`, `created_since`, `updated_since`, `updated_within` (24h/3d/7d/30d, rolling), `show_completed` (none/day/week/month), `subscribed`,
-`blocked`, `archived` (include/only), `snoozed=include`, `trash=1`, `source_app`, `source_ref`, `url`, `q` (words or
+`blocked`, `epic` (an epic's id or identifier, `none` = in no epic), `kind` (epic = only epics, issue = no epics), `archived` (include/only), `snoozed=include`, `trash=1`, `source_app`, `source_ref`, `url`, `q` (words or
 an identifier), `sort` (manual/priority/updated/created/due/title/estimate/identifier), `limit` (≤5000), `offset`.
 
 | | |
 |---|---|
-| `POST /issues` | `{team_id\|team, title, description, state_id\|state (name or type), priority 0–4, estimate, assignee_id\|assignee ("me", email, @name), project_id, milestone_id, cycle_id\|cycle (current/next), parent_id (id or identifier), due_date, label_ids\|labels (names), template_id, sub_issues: [titles], source_ref, source_url, subscribe}` → Issue (201) |
-| `GET /issues/{ref}` | IssueDetail: the issue plus team, parent, sub_issues, relations, attachment_list, contacts, comment_list, history, time_minutes, subscriber_ids, url, branch_name |
-| `PATCH /issues/{ref}` (also `PUT`) | any field of POST, plus `team_id` (move; the old identifier stays an alias), `add_label_ids`, `remove_label_ids`, `sort_order`, `snoozed_until`, `archived`; only supplied fields change; every change is recorded in history |
+| `POST /issues` | `{team_id\|team, title, description, state_id\|state (name or type), priority 0–4, estimate, assignee_id\|assignee ("me", email, @name), project_id, milestone_id, cycle_id\|cycle (current/next), parent_id (id or identifier; an epic there puts the issue into it), is_epic, epic_id\|epic (id or identifier of an epic of the same team; null/0/"none" = out), due_date, label_ids\|labels (names), template_id, sub_issues: [titles], source_ref, source_url, subscribe}` → Issue (201) |
+| `GET /issues/{ref}` | IssueDetail: the issue plus team, parent, sub_issues, epic, epic_issues, relations, attachment_list, contacts, comment_list, history, time_minutes, subscriber_ids, url, branch_name |
+| `PATCH /issues/{ref}` (also `PUT`) | any field of POST, plus `team_id` (move; the old identifier stays an alias), `add_label_ids`, `remove_label_ids`, `sort_order`, `snoozed_until`, `archived`; only supplied fields change; every change is recorded in history. `is_epic: true` makes the issue's sub-issues (same team) the epic's issues; `false` makes its issues without a parent its sub-issues again |
 | `DELETE /issues/{ref}` · `POST /issues/{ref}/restore` | trash (30 days, sub-issues with it) |
 | `POST /issues/bulk` | `{ids, set: <PATCH body>, action?: delete\|restore}` → `{done, failed}` |
 | `GET /issues/{ref}/history` · `/sub-issues` · `/relations` | |

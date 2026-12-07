@@ -132,6 +132,7 @@ export function IssueRow({ issue, properties, selected, focused, onToggleSelect,
         <span className="t">{issue.title}</span>
         <AIMark identifier={issue.identifier} /><DeployMark identifier={issue.identifier} />
         {issue.archived_at && <span className="subcount" title={`Archived ${ago(issue.archived_at)}`}><Icon name="archive" size={12} /></span>}
+        {issue.is_epic && <EpicBadge issue={issue} />}
         {has('sub_issues') && issue.sub_total > 0 && <span className="subcount" title="Sub-issues"><Icon name="checklist" size={12} />{issue.sub_done}/{issue.sub_total}</span>}
         {issue.blocked_by > 0 && <span className="blocked" title="Blocked"><Icon name="alert-triangle" size={12} /></span>}
         <a href={`/issue/${issue.identifier}`} className="pocket-ask-link" hidden>{issue.identifier}</a>
@@ -140,6 +141,7 @@ export function IssueRow({ issue, properties, selected, focused, onToggleSelect,
         {has('comments') && issue.comments > 0 && <span className="meta-count"><Icon name="message" size={12} />{issue.comments}</span>}
         {has('labels') && <LabelChips ids={issue.label_ids} max={2} />}
         {has('project') && project && <span className="proj-chip" title={project.name}><ProjectMark icon={project.icon} color={project.color} size={13} /><span className="ellipsis">{project.name}</span></span>}
+        {has('epic') && issue.epic_id && <span className="proj-chip epic-chip" title={`Epic ${issue.epic_identifier} ${issue.epic_title || ''}`} onClick={click('epic')}><Icon name="epic" size={11} className="epic-mark" /><span className="ellipsis">{issue.epic_title}</span></span>}
         {has('milestone') && issue.milestone_id && <span className="proj-chip"><Icon name="diamond" size={11} />{app.milestone(issue.milestone_id)?.name}</span>}
         {has('cycle') && issue.cycle_id && <span className="proj-chip"><Icon name="cycle" size={12} />{(() => { const c = app.cycle(issue.cycle_id); return c ? c.name || `Cycle ${c.number}` : '' })()}</span>}
         {showTeam && team && <span className="team-key">{team.key}</span>}
@@ -153,4 +155,11 @@ export function IssueRow({ issue, properties, selected, focused, onToggleSelect,
       {act.ui}
     </div>
   )
+}
+
+/** "Epic 3/8" beside an epic's title: how many of its issues are done. */
+export function EpicBadge({ issue }: { issue: Pick<Issue, 'epic_total' | 'epic_done'> }) {
+  return <span className="epic-badge" title={issue.epic_total ? `Epic: ${issue.epic_done} of ${issue.epic_total} issues done` : 'Epic: no issues yet'}>
+    <Icon name="epic" size={11} />Epic{issue.epic_total > 0 && <> {issue.epic_done}/{issue.epic_total}</>}
+  </span>
 }

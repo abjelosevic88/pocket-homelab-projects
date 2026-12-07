@@ -1,5 +1,5 @@
-// A team's issues: All / Active / Backlog / Triage / Board / Archived tabs, list or board.
-// /team/:key/:tab with tab ∈ issues | active | backlog | triage | board | archived.
+// A team's issues: All / Epics / Active / Backlog / Triage / Board / Archived tabs, list or board.
+// /team/:key/:tab with tab ∈ issues | epics | active | backlog | triage | board | archived.
 import { useCallback, useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
@@ -17,7 +17,7 @@ import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { Empty, Loading, Segmented, useToast, type Anchor, rectOf } from '../components/ui'
 import '../styles/issues.css'
 
-const TABS = ['issues', 'active', 'backlog', 'triage', 'board', 'archived'] as const
+const TABS = ['issues', 'epics', 'active', 'backlog', 'triage', 'board', 'archived'] as const
 type Tab = typeof TABS[number]
 
 export default function TeamIssues() {
@@ -32,12 +32,13 @@ export default function TeamIssues() {
   if (!tab || (tab === 'triage' && !team.triage_enabled)) return <Navigate to={`/team/${team.key}/issues`} replace />
 
   const base: IssueFilter = { team_ids: [team.id] }
+  if (tab === 'epics') base.epics = 'only'
   if (tab === 'active') base.state_types = ['unstarted', 'started']
   if (tab === 'backlog') base.state_types = ['backlog']
   if (tab === 'archived') { base.archived = 'only'; base.show_completed = 'all' }
   const defaults: Display = tab === 'board' ? { layout: 'board', show_empty_groups: true }
     : tab === 'archived' ? { layout: 'list', group: 'none', sort: 'updated', show_completed: 'all' }
-    : tab === 'backlog' ? { group: 'none' } : { layout: 'list', group: 'state' }
+    : tab === 'backlog' ? { group: 'none' } : tab === 'epics' ? { layout: 'list', group: 'state', show_sub_issues: false } : { layout: 'list', group: 'state' }
   const layout = display.layout || defaults.layout || 'list'
   const setLayout = (l: 'list' | 'board') => {
     if (tab === 'board' && l === 'list') { navigate(`/team/${team.key}/issues`); return }
@@ -45,13 +46,15 @@ export default function TeamIssues() {
   }
   const triage = team.counts?.triage || 0
   const tabs: { id: Tab; label: string; count?: number }[] = [
-    { id: 'issues', label: 'All issues' }, { id: 'active', label: 'Active' }, { id: 'backlog', label: 'Backlog' },
+    { id: 'issues', label: 'All issues' }, { id: 'epics', label: 'Epics' }, { id: 'active', label: 'Active' }, { id: 'backlog', label: 'Backlog' },
     ...(team.triage_enabled ? [{ id: 'triage' as Tab, label: 'Triage', count: triage }] : []),
     { id: 'board', label: 'Board' },
     { id: 'archived', label: 'Archived' },
   ]
   const emptyText: Record<Tab, string> = {
-    issues: 'Create the first issue for this team.', active: 'Nothing is planned or in progress.', backlog: 'The backlog is empty.',
+    issues: 'Create the first issue for this team.',
+    epics: 'An epic holds the issues of one bigger piece of work. Create one here, or open an issue that has sub-issues and pick “Make it an epic” from its menu.',
+    active: 'Nothing is planned or in progress.', backlog: 'The backlog is empty.',
     triage: 'Nothing waits for triage.', board: 'Create the first issue for this team.',
     archived: 'Completed and canceled issues are archived automatically after the team’s auto-archive period, or manually from an issue’s menu.',
   }
@@ -69,11 +72,11 @@ export default function TeamIssues() {
           { value: 'list', label: <Icon name="rows" size={14} />, title: 'List' },
           { value: 'board', label: <Icon name="columns" size={14} />, title: 'Board' },
         ]} />}
-        {team.role !== 'guest' && <button type="button" className="btn primary sm" onClick={() => openCreateIssue({ team_id: team.id })}><Icon name="plus" size={14} />New issue</button>}
+        {team.role !== 'guest' && <button type="button" className="btn primary sm" onClick={() => openCreateIssue({ team_id: team.id, ...(tab === 'epics' ? { is_epic: true } : {}) })}><Icon name="plus" size={14} />{tab === 'epics' ? 'New epic' : 'New issue'}</button>}
       </div>
       {tab === 'triage' ? <TriageList team={team} /> :
-        <IssueView key={storageKey} fill filter={base} storageKey={storageKey} teamIds={[team.id]} newIssue={{ team_id: team.id }}
-          display={display} onDisplayChange={setDisplay} defaultDisplay={defaults} emptyTitle={tab === 'archived' ? 'No archived issues' : 'No issues here'} emptyText={emptyText[tab]} />}
+        <IssueView key={storageKey} fill filter={base} storageKey={storageKey} teamIds={[team.id]} newIssue={tab === 'epics' ? { team_id: team.id, is_epic: true } : { team_id: team.id }}
+          display={display} onDisplayChange={setDisplay} defaultDisplay={defaults} emptyTitle={tab === 'archived' ? 'No archived issues' : tab === 'epics' ? 'No epics yet' : 'No issues here'} emptyText={emptyText[tab]} />}
     </div>
   )
 }

@@ -19,12 +19,13 @@ import { PickerMenu, PropertyPicker, TeamMark, useItems, type Prop } from '../co
 import { useIssuePatch } from '../components/IssueRow'
 import { keysBusy } from '../components/Layout'
 import { Select } from '../components/Select'
-import { type Anchor, type MenuItem, Empty, Field, Loading, Menu, Modal, copyText, rectOf, useIsMobile, useToast } from '../components/ui'
+import { type Anchor, type MenuItem, Confirm, Empty, Field, Loading, Menu, Modal, copyText, rectOf, useIsMobile, useToast } from '../components/ui'
 import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { useTimerControl } from '../components/TimerControl'
 import { currentOf, elapsedSecs, useTick, useTimer } from '../lib/timer'
 import { IssueActivity, type ActivityHandle } from '../components/issue/IssueActivity'
-import { Attachments, Contacts, IssueNotes, Relations, SharedNotes, SubIssues, useUploader } from '../components/issue/IssueSections'
+import { Attachments, Contacts, EpicIssues, IssueNotes, Relations, SharedNotes, SubIssues, useUploader } from '../components/issue/IssueSections'
+import { EpicBadge } from '../components/IssueRow'
 import { sharedNoteURL } from './SharedNotePage'
 import { type DockTab, IssueDock, newDockKey } from '../components/issue/IssueDock'
 import { openTab, setTabDocks, tabDocks, tabOf } from '../lib/tabs'
@@ -137,6 +138,7 @@ export default function IssuePage() {
   const [menu, setMenu] = useState<Anchor | null>(null)
   const [copyMenu, setCopyMenu] = useState<Anchor | null>(null)
   const [moveTeam, setMoveTeam] = useState<Anchor | null>(null)
+  const [epicAsk, setEpicAsk] = useState(false)
   const uploader = useUploader(d || ({ id: 0, team_id: 0 } as IssueDetail), load)
 
   const canEdit = !!d && app.canEdit(d.team_id) && !d.deleted_at
@@ -189,6 +191,18 @@ export default function IssuePage() {
     } catch (e) { toast((e as Error).message, 'err') }
   }
   const restore = async () => { await api.post(`${V1}/issues/${d.id}/restore`); emitChange({ kind: 'issue', team_ids: [d.team_id], ids: [d.id] }); load() }
+  // Make it an epic (its sub-issues of the team become the epic's issues) or
+  // turn it back into an issue (its issues become sub-issues again).
+  const setEpic = async (on: boolean) => {
+    setEpicAsk(false)
+    try {
+      const fresh = await patchIssue(d.id, { is_epic: on })
+      merge(fresh); load(); app.reload().catch(() => {})
+      emitChange({ kind: 'issue', team_ids: [d.team_id] })
+      toast(on ? `${d.identifier} is an epic now` : `${d.identifier} is an issue again`)
+    } catch (e) { toast((e as Error).message, 'err') }
+  }
+  const askEpic = () => { if (d.is_epic ? d.epic_issues.length > 0 : d.sub_issues.length > 0 || !!d.parent || !!d.epic) setEpicAsk(true); else setEpic(!d.is_epic) }
   const archive = async (on: boolean) => { const fresh = await patchUndo(d, { archived: on }, false); if (fresh) toast(on ? 'Archived' : 'Unarchived') }
   const addTask = async (when: string) => {
     try { await api.post(`${V1}/issues/${d.id}/task`, { when }); toast('Added to your Pocket Tasks'); load() } catch (e) { toast((e as Error).message, 'err') }
@@ -208,6 +222,7 @@ export default function IssuePage() {
     ...(canEdit ? ['sep' as const,
       { label: 'Add a relation…', icon: 'link', onSelect: () => relAdd.current?.(menu!) },
       { label: 'Add a contact…', icon: 'users', onSelect: () => contactAdd.current?.(menu!) },
+      { label: d.is_epic ? 'Turn back into an issue' : 'Make it an epic', icon: 'epic', onSelect: askEpic },
       { label: 'Move to another team…', icon: 'move', onSelect: () => setMoveTeam(menu) },
       { label: d.archived_at ? 'Unarchive' : 'Archive', icon: 'archive', onSelect: () => archive(!d.archived_at) },
       'sep' as const,
@@ -227,8 +242,10 @@ export default function IssuePage() {
         <div className="ip-inner" data-pocket-ask>
           <div className="ip-crumbs">
             <Link to={`/team/${team.key}/issues`}><TeamMark team={team} size={16} />{team.name}</Link>
+            {d.epic && <><Icon name="chevron-right" size={13} className="faint" /><Link to={`/issue/${d.epic.identifier}`} title={`Epic: ${d.epic.title}`}><Icon name="epic" size={13} className="epic-mark" /><span className="ident">{d.epic.identifier}</span><span className="ellipsis hide-mobile" style={{ maxWidth: 240 }}>{d.epic.title}</span></Link></>}
             {d.parent && <><Icon name="chevron-right" size={13} className="faint" /><Link to={`/issue/${d.parent.identifier}`} title={d.parent.title}><StatusIcon state={app.state(d.parent.state_id)} size={13} /><span className="ident">{d.parent.identifier}</span><span className="ellipsis hide-mobile" style={{ maxWidth: 240 }}>{d.parent.title}</span></Link></>}
             <Icon name="chevron-right" size={13} className="faint" /><span className="ident">{d.identifier}</span>
+            {d.is_epic && <EpicBadge issue={d} />}
             <span className="spacer" style={{ flex: 1 }} />
             {!d.deleted_at && <CodeButton issue={d} code={code} onStarted={() => { load(); code.reload() }} breakdown={canEdit ? () => breakdownRef.current?.() : undefined} />}
             <button type="button" className={`btn ghost icon-only sm star-btn ${fav ? 'on' : ''}`} onClick={toggleFav} aria-label={fav ? 'Remove from favorites' : 'Add to favorites'} title="Favorite"><Icon name="star" size={15} fill={!!fav} /></button>
@@ -246,6 +263,7 @@ export default function IssuePage() {
               canShare={canEdit} onShared={n => openShared(n)} />
           </div>}
           <IssueDeploy issue={d} deploy={deploy} onFixStarted={code.reload} />
+          {d.is_epic && <EpicIssues issue={d} canEdit={canEdit} onChanged={load} />}
           <SubIssues issue={d} canEdit={canEdit} onChanged={load} breakdownRef={breakdownRef} />
           <Relations issue={d} canEdit={canEdit} onChanged={load} addRef={relAdd} />
           <Attachments issue={d} canEdit={canEdit} onChanged={load} uploader={uploader} />
@@ -277,6 +295,11 @@ export default function IssuePage() {
       {menu && <Menu anchor={menu} items={menuItems} width={240} align="right" onClose={() => setMenu(null)} />}
       {copyMenu && <Menu anchor={copyMenu} items={copyItems} width={240} align="right" onClose={() => setCopyMenu(null)} />}
       {moveTeam && <TeamMove issue={d} anchor={moveTeam} onClose={() => setMoveTeam(null)} onMoved={fresh => { toast(`Moved to ${app.team(fresh.team_id)?.name} as ${fresh.identifier}`); navigate(`/issue/${fresh.identifier}`, { replace: true }) }} />}
+      {epicAsk && <Confirm danger={false} title={d.is_epic ? `Turn ${d.identifier} back into an issue?` : `Make ${d.identifier} an epic?`}
+        confirmLabel={d.is_epic ? 'Turn into an issue' : 'Make it an epic'} onCancel={() => setEpicAsk(false)} onConfirm={() => setEpic(!d.is_epic)}
+        message={d.is_epic
+          ? <>Its {d.epic_issues.length} issue{d.epic_issues.length === 1 ? '' : 's'} leave the epic. Those without a parent become its sub-issues.</>
+          : <>An epic holds the issues of one bigger piece of work.{d.sub_issues.length > 0 && <> Its {d.sub_issues.length} sub-issue{d.sub_issues.length === 1 ? '' : 's'} become the epic’s issues.</>}{(d.parent || d.epic) && <> It stops being {d.parent ? `a sub-issue of ${d.parent.identifier}` : `part of ${d.epic!.identifier}`}: epics stand on their own.</>}</>} />}
       {schedule && <ScheduleDialog issue={d} onClose={() => setSchedule(false)} onDone={() => { setSchedule(false); load() }} />}
     </div>
     </MarkdownLinks.Provider></CodePanelContext.Provider>
@@ -415,7 +438,8 @@ function Properties({ issue, canEdit, onOpen }: { issue: IssueDetail; canEdit: b
       {fieldOn(team, 'cycle') && row('cycle', 'Cycle', cycle ? <><Icon name="cycle" size={14} />{cycle.name || `Cycle ${cycle.number}`}{cycle.status === 'current' && <span className="faint xsmall">current</span>}</> : <><Icon name="cycle" size={14} />No cycle</>, !cycle)}
       {team && fieldOn(team, 'estimate') && row('estimate', 'Estimate', <><Icon name="triangle" size={13} />{issue.estimate !== null ? estimateLabel(team.estimate_scale, issue.estimate) + (team.estimate_scale !== 'tshirt' ? ' points' : '') : 'No estimate'}</>, issue.estimate === null)}
       {fieldOn(team, 'due') && row('due', 'Due date', issue.due_date ? <DueChip due={issue.due_date} done={isDone(issue.state_type)} /> : <><Icon name="calendar" size={14} />No due date</>, !issue.due_date)}
-      {row('parent', 'Parent', issue.parent ? <><StatusIcon state={app.state(issue.parent.state_id)} size={13} /><span className="ellipsis">{issue.parent.identifier} {issue.parent.title}</span></> : <><Icon name="subtasks" size={14} />No parent</>, !issue.parent)}
+      {!issue.is_epic && (issue.epic || app.epics.some(e => e.team_id === issue.team_id)) && row('epic', 'Epic', issue.epic ? <><Icon name="epic" size={13} className="epic-mark" /><span className="ellipsis">{issue.epic.title}</span></> : <><Icon name="epic" size={13} />No epic</>, !issue.epic)}
+      {!issue.is_epic && row('parent', 'Parent', issue.parent ? <><StatusIcon state={app.state(issue.parent.state_id)} size={13} /><span className="ellipsis">{issue.parent.identifier} {issue.parent.title}</span></> : <><Icon name="subtasks" size={14} />No parent</>, !issue.parent)}
     </div>
   )
 }
@@ -433,6 +457,7 @@ function MobileChips({ issue, canEdit, onOpen }: { issue: IssueDetail; canEdit: 
       {fieldOn(team, 'cycle') && chip('cycle', <><Icon name="cycle" size={13} />{cycle ? cycle.name || `Cycle ${cycle.number}` : 'Cycle'}</>, !cycle)}
       {team && fieldOn(team, 'estimate') && chip('estimate', <><Icon name="triangle" size={12} />{issue.estimate !== null ? estimateLabel(team.estimate_scale, issue.estimate) : 'Estimate'}</>, issue.estimate === null)}
       {fieldOn(team, 'due') && chip('due', <><Icon name="calendar" size={13} />{issue.due_date ? shortDate(issue.due_date) : 'Due date'}</>, !issue.due_date)}
+      {!issue.is_epic && (issue.epic || app.epics.some(e => e.team_id === issue.team_id)) && chip('epic', <><Icon name="epic" size={13} className={issue.epic ? 'epic-mark' : ''} />{issue.epic ? issue.epic.title : 'Epic'}</>, !issue.epic)}
     </div>
   )
 }
