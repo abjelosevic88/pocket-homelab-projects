@@ -229,11 +229,11 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 // IssueDetail is an issue with everything its page shows.
 type IssueDetail struct {
 	*store.Issue
-	Team        *store.Team         `json:"team"`
-	Parent      *store.IssueRef     `json:"parent"`
-	SubIssues   []*store.Issue      `json:"sub_issues"`
-	Epic        *store.IssueRef     `json:"epic"`        // the epic it is in
-	EpicIssues  []*store.Issue      `json:"epic_issues"` // an epic's issues
+	Team       *store.Team     `json:"team"`
+	Parent     *store.IssueRef `json:"parent"`
+	SubIssues  []*store.Issue  `json:"sub_issues"`
+	Epic       *store.IssueRef `json:"epic"`        // the epic it is in
+	EpicIssues []*store.Issue  `json:"epic_issues"` // an epic's issues
 
 	Relations   []relationOut       `json:"relations"`
 	Attachments []store.Attachment  `json:"attachment_list"`

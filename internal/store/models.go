@@ -273,20 +273,20 @@ type Issue struct {
 	ArchivedAt   *string  `json:"archived_at"`
 	DeletedAt    *string  `json:"deleted_at,omitempty"`
 
-	StateType   string  `json:"state_type"`
-	LabelIDs    []int64 `json:"label_ids"`
-	SubTotal    int     `json:"sub_total"`
-	SubDone     int     `json:"sub_done"`
+	StateType string  `json:"state_type"`
+	LabelIDs  []int64 `json:"label_ids"`
+	SubTotal  int     `json:"sub_total"`
+	SubDone   int     `json:"sub_done"`
 	// The epic this issue is in (same team), and for an epic its issues.
 	EpicIdentifier string `json:"epic_identifier,omitempty"`
 	EpicTitle      string `json:"epic_title,omitempty"`
 	EpicTotal      int    `json:"epic_total"`
 	EpicDone       int    `json:"epic_done"`
-	Comments    int     `json:"comments"`
-	Attachments int     `json:"attachments"`
-	BlockedBy   int     `json:"blocked_by"`
-	Blocking    int     `json:"blocking"`
-	Subscribed  bool    `json:"subscribed"`
+	Comments       int    `json:"comments"`
+	Attachments    int    `json:"attachments"`
+	BlockedBy      int    `json:"blocked_by"`
+	Blocking       int    `json:"blocking"`
+	Subscribed     bool   `json:"subscribed"`
 }
 
 // Relation links two issues.

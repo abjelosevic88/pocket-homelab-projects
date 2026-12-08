@@ -85,7 +85,7 @@ func TestEpics(t *testing.T) {
 	// rules
 	var other store.Issue
 	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": ops.ID, "title": "Deploy"}, 201, &other)
-	alex.do("PATCH", "/api/v1/issues/"+other.Identifier, map[string]any{"epic_id": epic.ID}, 400, nil) // another team
+	alex.do("PATCH", "/api/v1/issues/"+other.Identifier, map[string]any{"epic_id": epic.ID}, 400, nil)  // another team
 	alex.do("PATCH", "/api/v1/issues/"+b.Identifier, map[string]any{"epic_id": a.Identifier}, 400, nil) // not an epic
 	var second store.Issue
 	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": web.ID, "title": "Payments", "is_epic": true}, 201, &second)
