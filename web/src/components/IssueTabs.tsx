@@ -72,8 +72,8 @@ function Tab({ tab, on, dragging, dragActive, onOpen, onClose, onMenu, onDragSta
 }) {
   const ai = useAIActive(tab.ref)
   return (
-    <div role="tab" aria-selected={on} tabIndex={0} draggable className={`tab ${on ? 'on' : ''} ${dragging ? 'dragging' : ''}`}
-      title={`${tab.ref} · ${tab.title}${ai ? ai.status === 'waiting' ? ' — Pocket AI is waiting for you' : ' — Pocket AI is working' : ''}`}
+    <div role="tab" aria-selected={on} tabIndex={0} draggable className={`tab ${on ? 'on' : ''} ${dragging ? 'dragging' : ''} ${tab.note ? `noted c-${tab.note.color}` : ''}`}
+      title={`${tab.ref} · ${tab.title}${ai ? ai.status === 'waiting' ? ' — Pocket AI is waiting for you' : ' — Pocket AI is working' : ''}${tab.note ? `\n\n📌 ${tab.note.body}` : ''}`}
       onClick={onOpen}
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen() } }}
       onContextMenu={e => { e.preventDefault(); onMenu({ x: e.clientX, y: e.clientY, w: 0, h: 0 }) }}
@@ -84,6 +84,7 @@ function Tab({ tab, on, dragging, dragActive, onOpen, onClose, onMenu, onDragSta
       onDragOver={e => { if (dragActive) { e.preventDefault(); onDragOver() } }}>
       <span className="tab-ico">{ai ? <span className={`code-pulse ${ai.status}`} role="img" aria-label={ai.status === 'waiting' ? 'Waiting for you' : 'Working'} /> : <StatusIcon type={tab.type} size={13} />}</span>
       <span className="tab-title"><b className="tab-ref">{tab.ref}</b> {tab.title}</span>
+      {tab.note && <span className={`tab-note c-${tab.note.color}`} aria-label={`Your note: ${tab.note.body}`} />}
       <button type="button" className="tab-x" aria-label="Close tab" title="Close tab (middle-click)" onClick={e => { e.stopPropagation(); onClose() }}><Icon name="x" size={12} /></button>
     </div>
   )

@@ -711,3 +711,28 @@ button.ic-chip:hover { background: var(--hover); }
 .att-pv-body.audio { padding: 32px; }
 .att-preview .modal-foot { display: flex; align-items: center; gap: 6px; }
 .att-preview .modal-foot .spacer { flex: 1; }
+
+/* ---------- sticky note: where the issue stands, only for you (StickyNote.tsx) ---------- */
+.sticky-note, .sticky-swatch { --hue: #e8b931; }
+.sticky-note.c-green, .sticky-swatch.c-green { --hue: #3fa66b; }
+.sticky-note.c-blue, .sticky-swatch.c-blue { --hue: #4a8fe0; }
+.sticky-note.c-red, .sticky-swatch.c-red { --hue: #e0534b; }
+.sticky-note.c-gray, .sticky-swatch.c-gray { --hue: #8b8f98; }
+.sticky-note { position: sticky; top: 6px; z-index: 4; margin: 0 0 14px; padding: 8px 12px 10px; border-radius: 10px; cursor: text;
+  background: color-mix(in srgb, var(--hue) 16%, var(--bg)); border: 1px solid color-mix(in srgb, var(--hue) 45%, transparent); border-left-width: 4px;
+  box-shadow: 0 6px 18px -10px rgba(0, 0, 0, .45); }
+.sticky-note.editing { cursor: default; }
+.sticky-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: color-mix(in srgb, var(--hue) 70%, var(--text)); text-transform: uppercase; letter-spacing: .04em; min-height: 20px; }
+.sticky-head .faint { text-transform: none; letter-spacing: 0; font-weight: 450; }
+.sticky-text { display: block; width: 100%; margin-top: 3px; font: inherit; font-size: 14.5px; line-height: 1.45; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 7.5em; overflow-y: auto; }
+textarea.sticky-text { border: 0; padding: 0; background: transparent; resize: none; outline: none; max-height: 12em; }
+.sticky-hint { font-size: 11px; margin-top: 4px; }
+.sticky-colors { display: flex; gap: 5px; opacity: 0; transition: opacity .12s; }
+.sticky-note:hover .sticky-colors, .sticky-note.editing .sticky-colors, .sticky-note:focus-within .sticky-colors { opacity: 1; }
+.sticky-swatch { width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: var(--hue); cursor: pointer; }
+.sticky-swatch.on { border-color: var(--text); }
+.sticky-x { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; }
+.sticky-note:hover .sticky-x, .sticky-note:focus-within .sticky-x { opacity: 1; }
+.sticky-x:hover { background: color-mix(in srgb, var(--hue) 25%, transparent); color: var(--text); }
+@media (hover: none) { .sticky-colors, .sticky-x { opacity: 1; } }
