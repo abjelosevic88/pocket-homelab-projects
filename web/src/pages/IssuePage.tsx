@@ -31,6 +31,7 @@ import { type DockTab, IssueDock, newDockKey } from '../components/issue/IssueDo
 import { openTab, setTabDocks, tabDocks, tabOf } from '../lib/tabs'
 import { IssueDeploy, useIssueDeploy } from '../components/issue/Deploy'
 import { copyIssueForAI } from '../lib/issue-copy'
+import { StickyNote } from '../components/issue/StickyNote'
 import { CodeButton, CodeConversations, type CodePanel, sameConversation, CodePanelContext, CodeSide, type IssueCode, useIssueCode } from '../components/issue/CodeWithAI'
 import '../styles/issues.css'
 
@@ -72,7 +73,9 @@ export default function IssuePage() {
     setDocks(list)
     setActiveDock(list[Math.min(saved.active, list.length - 1)]?.key || '')
   }, [ref]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (d && !mobile) openTab(d.identifier, d.title, d.state_type) }, [d?.identifier, d?.title, d?.state_type, mobile]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (d && !mobile) openTab(d.identifier, d.title, d.state_type, d.sticky) }, [d?.identifier, d?.title, d?.state_type, d?.sticky?.body, d?.sticky?.color, mobile]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [noteEdit, setNoteEdit] = useState(false)
+  useEffect(() => setNoteEdit(false), [ref])
   useEffect(() => {
     if (d && !mobile) setTabDocks(d.identifier, docks.map(({ kind, url, title, id }) => ({ kind, url, title, id })), Math.max(0, docks.findIndex(t => t.key === activeDock)))
   }, [docks, activeDock, d?.identifier]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -161,6 +164,7 @@ export default function IssuePage() {
       const k = e.key.toLowerCase()
       if (map[k] && fieldOn(d.team, map[k])) { e.preventDefault(); openProp(map[k]); return }
       if (k === 'm') { e.preventDefault(); activity.current?.focusComposer(); return }
+      if (k === 'n' && d.sticky !== undefined && !d.deleted_at) { e.preventDefault(); setNoteEdit(true); return }
       if (e.key === 'Escape') { e.preventDefault(); if (window.history.length > 1) navigate(-1); else navigate(`/team/${d.team.key}/issues`) }
     }
     window.addEventListener('keydown', h)
@@ -248,10 +252,12 @@ export default function IssuePage() {
             {d.is_epic && <EpicBadge issue={d} />}
             <span className="spacer" style={{ flex: 1 }} />
             {!d.deleted_at && <CodeButton issue={d} code={code} onStarted={() => { load(); code.reload() }} breakdown={canEdit ? () => breakdownRef.current?.() : undefined} />}
+            {d.sticky !== undefined && !d.deleted_at && <button type="button" className={`btn ghost icon-only sm ${d.sticky ? 'on' : ''}`} onClick={() => setNoteEdit(true)} aria-label={d.sticky ? 'Edit your sticky note' : 'Add a sticky note'} title={`${d.sticky ? 'Edit your sticky note' : 'Sticky note: where this stands, only you see it'} (N)`}><Icon name="pin" size={15} /></button>}
             <button type="button" className={`btn ghost icon-only sm star-btn ${fav ? 'on' : ''}`} onClick={toggleFav} aria-label={fav ? 'Remove from favorites' : 'Add to favorites'} title="Favorite"><Icon name="star" size={15} fill={!!fav} /></button>
             <button type="button" className="btn ghost icon-only sm" onClick={e => setCopyMenu(rectOf(e.currentTarget))} aria-label="Copy" aria-haspopup="menu" title="Copy: ID, link, Markdown, for AI"><Icon name="copy" size={15} /></button>
             <button type="button" className="btn ghost icon-only sm" onClick={e => setMenu(rectOf(e.currentTarget))} aria-label="Issue menu" title="More"><Icon name="more" size={16} /></button>
           </div>
+          {d.sticky !== undefined && !d.deleted_at && <StickyNote issue={d} editing={noteEdit} setEditing={setNoteEdit} onSaved={st => setD(cur => cur && cur.id === d.id ? { ...cur, sticky: st } : cur)} />}
           <TitleEditor issue={d} canEdit={canEdit} onSave={async t => { const f = await patchIssue(d.id, { title: t }).catch(e => { toast((e as Error).message, 'err'); return null }); if (f) { merge(f); emitChange({ kind: 'issue', team_ids: [d.team_id], ids: [d.id] }) } }} />
           {mobile && <MobileChips issue={d} onOpen={openProp} canEdit={canEdit} />}
           <Description issue={d} canEdit={canEdit} onSaved={merge} />

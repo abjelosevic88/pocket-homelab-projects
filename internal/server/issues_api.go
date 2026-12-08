@@ -32,6 +32,7 @@ func (s *Server) issueRoutes(r chi.Router) {
 	r.Post("/issues/{ref}/relations", s.handleAddRelation)
 	r.Delete("/relations/{id}", s.handleDeleteRelation)
 	r.Put("/issues/{ref}/subscription", s.handleSubscription)
+	r.Put("/issues/{ref}/sticky", s.handleSticky)
 	r.Get("/issues/{ref}/comments", s.handleListComments)
 	r.Post("/issues/{ref}/comments", s.handleCreateComment)
 	r.Patch("/comments/{id}", s.handleEditComment)
@@ -245,6 +246,7 @@ type IssueDetail struct {
 	Subscribers []int64             `json:"subscriber_ids"`
 	URL         string              `json:"url"`
 	Branch      string              `json:"branch_name"`
+	Sticky      *store.Sticky       `json:"sticky"` // the viewer's own note on it, null without one
 }
 
 type relationOut struct {
@@ -295,6 +297,7 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 	d.TimeMinutes = s.store.TimeTotals(ctx, []int64{is.ID})[is.ID]
 	d.Subscribers = s.store.Subscribers(ctx, is.ID)
 	d.Branch = s.branchName(ctx, a.uid, is)
+	d.Sticky = s.store.Sticky(ctx, is.ID, a.uid)
 	if d.SubIssues == nil {
 		d.SubIssues = []*store.Issue{}
 	}
@@ -1593,6 +1596,36 @@ func (s *Server) handleSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"subscribed": in.On})
+}
+
+// handleSticky saves the person's own sticky note on an issue (an empty body
+// removes it). Only they see it; their other windows reload the issue.
+func (s *Server) handleSticky(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Body  string `json:"body"`
+		Color string `json:"color"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if len(in.Body) > 2000 {
+		writeErr(w, http.StatusBadRequest, "a sticky note holds up to 2000 characters")
+		return
+	}
+	a := s.accessOf(r)
+	is, err := s.loadIssue(r, a, chi.URLParam(r, "ref"), needRead)
+	if err != nil {
+		s.fail(w, err, "issue")
+		return
+	}
+	st, err := s.store.SetSticky(r.Context(), is.ID, a.uid, in.Body, in.Color)
+	if err != nil {
+		s.fail(w, err, "sticky note")
+		return
+	}
+	s.send(context.WithoutCancel(r.Context()), change{Kind: "issue", IDs: []int64{is.ID}, users: []int64{a.uid}})
+	writeJSON(w, http.StatusOK, map[string]any{"sticky": st})
 }
 
 // ---------- comments ----------

@@ -186,6 +186,11 @@
 .tab-ico .code-pulse { margin: 0; }
 .tab-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tab-ref { font-weight: 600; font-variant-numeric: tabular-nums; }
+/* the issue has your sticky note: its colour on the tab (the text shows on hover) */
+.tab-note { --hue: #e8b931; width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; background: var(--hue); transform: rotate(45deg); }
+.tab-note.c-green { --hue: #3fa66b; } .tab-note.c-blue { --hue: #4a8fe0; } .tab-note.c-red { --hue: #e0534b; } .tab-note.c-gray { --hue: #8b8f98; }
+.tab.noted::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px; background: var(--tab-hue, transparent); }
+.tab.noted.c-yellow { --tab-hue: #e8b931; } .tab.noted.c-green { --tab-hue: #3fa66b; } .tab.noted.c-blue { --tab-hue: #4a8fe0; } .tab.noted.c-red { --tab-hue: #e0534b; } .tab.noted.c-gray { --tab-hue: #8b8f98; }
 .tab-x { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--faint); cursor: pointer; opacity: 0; flex-shrink: 0; }
 .tab:hover .tab-x, .tab.on .tab-x, .tab:focus-within .tab-x { opacity: 1; }
 .tab-x:hover { background: var(--surface-3, var(--surface-2)); color: var(--text); }

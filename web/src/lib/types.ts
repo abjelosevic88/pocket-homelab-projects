@@ -107,7 +107,12 @@ export interface IssueDetail extends Issue {
   team: Team; parent: IssueRef | null; sub_issues: Issue[]; epic: IssueRef | null; epic_issues: Issue[]; relations: RelationOut[]; attachment_list: Attachment[]
   contacts: ContactLink[]; comment_list: Comment[]; history: History[]; time_minutes: number; subscriber_ids: number[]; url: string; branch_name: string
   shared_notes: SharedNote[]
+  /** Your own sticky note on it (null without one; missing on an older connected instance that has no sticky notes). */
+  sticky?: Sticky | null
 }
+export type StickyColor = 'yellow' | 'green' | 'blue' | 'red' | 'gray'
+/** A sticky note: where an issue stands for you. Nobody else sees it. */
+export interface Sticky { body: string; color: StickyColor; updated_at: string }
 /** A shared note on an issue: the whole team sees and edits it. source_note = the sharer's own Pocket Notes note it was copied from. */
 export interface SharedNote { id: number; issue_id: number; title: string; body?: string; source_note: string; shared_at: string; created_by: number | null; updated_by: number | null; created_at: string; updated_at: string }
 

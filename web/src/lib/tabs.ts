@@ -4,11 +4,11 @@
 // browser (localStorage).
 import { useSyncExternalStore } from 'react'
 import { REMOTE } from './api'
-import type { StateType } from './types'
+import type { StateType, StickyColor } from './types'
 
 /** One tab of the panel beside an issue: a Pocket AI conversation, a note or a shared note. */
 export type DockTabSaved = { kind: 'ai' | 'note' | 'shared'; url: string; title: string; id?: string }
-export type IssueTab = { ref: string; title: string; type?: StateType; dock?: { url: string; title: string } | null; docks?: DockTabSaved[]; dockActive?: number }
+export type IssueTab = { ref: string; title: string; type?: StateType; note?: { body: string; color: StickyColor } | null; dock?: { url: string; title: string } | null; docks?: DockTabSaved[]; dockActive?: number }
 
 // each workspace keeps its own tabs (a connected instance's ATH-1 is not this one's)
 const KEY = REMOTE ? `pp-tabs-r${REMOTE}` : 'pp-tabs'
@@ -35,12 +35,13 @@ export const useIssueTabs = () => useSyncExternalStore(subscribe, () => tabs)
 export const useClosedTabs = () => useSyncExternalStore(subscribe, () => closed)
 const norm = (ref: string) => decodeURIComponent(ref).toUpperCase()
 
-/** An issue was opened: its tab is added (or its title brought up to date). */
-export function openTab(ref: string, title: string, type?: StateType) {
+/** An issue was opened: its tab is added (or its title, status and sticky note brought up to date). */
+export function openTab(ref: string, title: string, type?: StateType, note?: IssueTab['note']) {
   const r = norm(ref)
   const cur = tabs.find(t => t.ref === r)
-  if (cur && cur.title === title && cur.type === type) return
-  set(cur ? tabs.map(t => t.ref === r ? { ...t, title, type } : t) : [...tabs, { ref: r, title, type }], closed.filter(t => t.ref !== r))
+  note = note ? { body: note.body, color: note.color } : null
+  if (cur && cur.title === title && cur.type === type && JSON.stringify(cur.note || null) === JSON.stringify(note)) return
+  set(cur ? tabs.map(t => t.ref === r ? { ...t, title, type, note } : t) : [...tabs, { ref: r, title, type, note }], closed.filter(t => t.ref !== r))
 }
 
 /** The issue's tab, if it has one (its title and status, before it loads). */
