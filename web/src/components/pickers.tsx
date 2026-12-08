@@ -117,10 +117,11 @@ export function useItems() {
         return { value: l.id, label: l.name, icon: <span className="dot" style={{ background: l.color }} />, group: g?.name, keywords: g?.name }
       }).sort((a, b) => (a.group || '').localeCompare(b.group || ''))
     },
-    projects: (teamId?: number | null, withNone = true): PickItem<number>[] => [
+    // only the team's own projects (plus the one the issue already has, so it still shows as chosen)
+    projects: (teamId?: number | null, withNone = true, current?: number | null): PickItem<number>[] => [
       ...(withNone ? [{ value: 0, label: 'No project', icon: <Icon name="x" size={13} /> }] : []),
-      ...app.projects.filter(p => !teamId || p.team_ids.includes(teamId) || app.team(teamId)).filter(p => p.status !== 'canceled')
-        .sort((a, b) => Number(b.team_ids.includes(teamId || 0)) - Number(a.team_ids.includes(teamId || 0)) || a.name.localeCompare(b.name))
+      ...app.projects.filter(p => !teamId || p.team_ids.includes(teamId) || p.id === current).filter(p => p.status !== 'canceled' || p.id === current)
+        .sort((a, b) => a.name.localeCompare(b.name))
         .map(p => ({ value: p.id, label: p.name, icon: <ProjectMark icon={p.icon} color={p.color} size={14} />, hint: p.status === 'completed' ? 'done' : undefined })),
     ],
     cycles: (teamId: number, withNone = true): PickItem<number>[] => [
@@ -188,7 +189,7 @@ export function PropertyPicker({ prop, issue, anchor, onPatch, onClose }: {
     case 'state': return <PickerMenu anchor={anchor} items={items.states(issue.team_id)} selected={issue.state_id} placeholder="Change status…" onPick={v => onPatch({ state_id: v })} onClose={onClose} />
     case 'priority': return <PickerMenu anchor={anchor} items={items.priorities()} selected={issue.priority} placeholder="Set priority…" onPick={v => onPatch({ priority: v })} onClose={onClose} />
     case 'assignee': return <PickerMenu anchor={anchor} items={items.people(issue.team_id)} selected={issue.assignee_id || 0} placeholder="Assign to…" onPick={v => onPatch({ assignee_id: v })} onClose={onClose} />
-    case 'project': return <PickerMenu anchor={anchor} items={items.projects(issue.team_id)} selected={issue.project_id || 0} placeholder="Move to project…" onPick={v => onPatch({ project_id: v })} onClose={onClose} />
+    case 'project': return <PickerMenu anchor={anchor} items={items.projects(issue.team_id, true, issue.project_id)} selected={issue.project_id || 0} placeholder="Move to project…" onPick={v => onPatch({ project_id: v })} onClose={onClose} />
     case 'epic': return <PickerMenu anchor={anchor} items={items.epics(issue.team_id, true, issue.id)} selected={issue.epic_id || 0} placeholder="Move to epic…" onPick={v => onPatch({ epic_id: v })} onClose={onClose} />
     case 'milestone': return <PickerMenu anchor={anchor} items={items.milestones(issue.project_id)} selected={issue.milestone_id || 0} placeholder="Set milestone…" onPick={v => onPatch({ milestone_id: v })} onClose={onClose} />
     case 'cycle': return <PickerMenu anchor={anchor} items={items.cycles(issue.team_id)} selected={issue.cycle_id || 0} placeholder="Move to cycle…" onPick={v => onPatch({ cycle_id: v })} onClose={onClose} />

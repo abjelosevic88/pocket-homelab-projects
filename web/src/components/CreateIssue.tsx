@@ -74,7 +74,11 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
   // The project picked last time in this team (unless opened from a project, or picked here already)
   const projectTouched = useRef(defaults.project_id !== undefined)
   useEffect(() => {
-    if (projectTouched.current) return
+    if (projectTouched.current) {
+      // a project picked here that the new team doesn't have goes: a team only takes its own projects
+      if (d.project_id && !app.project(d.project_id)?.team_ids.includes(teamId)) setD(x => ({ ...x, project_id: null, milestone_id: null }))
+      return
+    }
     const remembered = lastProjects()[String(teamId)]
     const p = remembered ? app.project(remembered) : undefined
     const usable = !!p && !p.deleted_at && !p.completed_at && !p.canceled_at && p.team_ids.includes(teamId)
