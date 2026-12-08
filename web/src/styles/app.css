@@ -173,14 +173,17 @@
 .app.drawer-mode .sidebar-wrap:not(.open) { box-shadow: none; }
 
 /* open issues as tabs (components/IssueTabs.tsx) */
-.tabbar { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); background: var(--sidebar, var(--bg)); flex-shrink: 0; min-width: 0; }
-.tabbar-scroll { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 0 1 auto; }
+.tabbar { --tab-glow: #2f7de1; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 2px; border-bottom: 1px solid var(--border); background: var(--sidebar, var(--bg)); flex-shrink: 0; min-width: 0; }
+[data-theme="dark"] .tabbar { --tab-glow: #4a95f5; }
+.tabbar-scroll { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; min-width: 0; flex: 0 1 auto; padding: 6px 6px 0; } /* room for the open tab's glow */
 .tabbar-scroll::-webkit-scrollbar { display: none; }
 .tab { position: relative; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 6px 0 10px; border-radius: 9px 9px 0 0; color: var(--muted); font-size: 13px;
   width: 210px; min-width: 110px; flex: 0 1 210px; cursor: pointer; user-select: none; border: 1px solid transparent; border-bottom: 0; }
 .tab:hover { background: var(--surface-2); color: var(--text-2); }
 .tab:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-soft); }
-.tab.on { background: var(--bg); color: var(--text); margin-bottom: -1px; height: 33px; border-color: var(--border); }
+/* the open tab glows blue (like Pocket AI's purple one) */
+.tab.on { background: var(--bg); color: var(--text); margin-bottom: -1px; height: 33px; border-color: color-mix(in srgb, var(--tab-glow) 65%, var(--border)); border-bottom-color: transparent;
+  box-shadow: 0 1px 0 var(--bg), inset 0 1px 0 color-mix(in srgb, var(--tab-glow) 35%, transparent), 0 -1px 10px -1px color-mix(in srgb, var(--tab-glow) 55%, transparent); }
 .tab.dragging { opacity: .45; }
 .tab-ico { display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; }
 .tab-ico .code-pulse { margin: 0; }
