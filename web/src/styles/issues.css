@@ -726,8 +726,12 @@ button.ic-chip:hover { background: var(--hover); }
 .sticky-head .faint { text-transform: none; letter-spacing: 0; font-weight: 450; }
 .sticky-text { display: block; width: 100%; margin-top: 3px; font: inherit; font-size: 14.5px; line-height: 1.45; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 7.5em; overflow-y: auto; }
-textarea.sticky-text { border: 0; padding: 0; background: transparent; resize: none; outline: none; max-height: 12em; }
-.sticky-hint { font-size: 11px; margin-top: 4px; }
+.sticky-note textarea.sticky-text, .sticky-note textarea.sticky-text:hover, .sticky-note textarea.sticky-text:focus {
+  display: block; width: 100%; min-height: 1.45em; max-height: 12em; height: auto; margin: 3px 0 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; outline: none; resize: none; font-size: 14.5px; line-height: 1.45; color: var(--text); }
+.sticky-note textarea.sticky-text::placeholder { color: color-mix(in srgb, var(--hue) 35%, var(--faint)); }
+.sticky-note.editing { box-shadow: 0 0 0 3px color-mix(in srgb, var(--hue) 25%, transparent), 0 6px 18px -10px rgba(0, 0, 0, .45); }
+.sticky-hint { font-size: 11px; margin-top: 6px; }
 .sticky-colors { display: flex; gap: 5px; opacity: 0; transition: opacity .12s; }
 .sticky-note:hover .sticky-colors, .sticky-note.editing .sticky-colors, .sticky-note:focus-within .sticky-colors { opacity: 1; }
 .sticky-swatch { width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: var(--hue); cursor: pointer; }
