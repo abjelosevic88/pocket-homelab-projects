@@ -329,6 +329,12 @@ button.ic-chip:hover { background: var(--hover); }
 .ip-prop > .lbl { font-size: 12.5px; color: var(--muted); }
 .ip-val { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; margin-left: -8px; border: 0; background: none; border-radius: 7px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; text-align: left; min-width: 0; max-width: 100%; }
 .ip-val:hover:not(:disabled) { background: var(--hover); }
+.ip-prop.has-open { grid-template-columns: 92px minmax(0, 1fr) auto; }
+.ip-prop.has-open > .ip-val { min-width: 0; max-width: 100%; justify-self: start; }
+.ip-open { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 7px; color: var(--muted); opacity: 0; transition: opacity .12s; }
+.ip-prop:hover > .ip-open, .ip-open:focus-visible { opacity: 1; }
+.ip-open:hover { background: var(--hover); color: var(--text); }
+@media (hover: none) { .ip-open { opacity: 1; } }
 .ip-val:disabled { cursor: default; }
 .ip-val.is-empty { color: var(--faint); }
 .ip-val .label-pill { height: 21px; }

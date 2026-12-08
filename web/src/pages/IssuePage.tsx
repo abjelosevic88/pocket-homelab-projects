@@ -423,9 +423,12 @@ function usePropValues(issue: IssueDetail) {
 
 function Properties({ issue, canEdit, onOpen }: { issue: IssueDetail; canEdit: boolean; onOpen: (p: SideProp, el?: Element) => void }) {
   const { app, state, project, cycle, ms, assignee, team, progress } = usePropValues(issue)
-  const row = (p: SideProp, label: string, value: React.ReactNode, empty = false, cls = '') => (
-    <div className="ip-prop"><span className="lbl">{label}</span>
-      <button type="button" className={`ip-val ${empty ? 'is-empty' : ''} ${cls}`} data-prop={p} disabled={!canEdit} onClick={e => onOpen(p, e.currentTarget)}>{value}</button></div>
+  // open = a link to what the row points at (the epic, the parent), shown
+  // beside the value so the picker stays one click and opening is another.
+  const row = (p: SideProp, label: string, value: React.ReactNode, empty = false, cls = '', open?: { to: string; title: string }) => (
+    <div className={`ip-prop ${open ? 'has-open' : ''}`}><span className="lbl">{label}</span>
+      <button type="button" className={`ip-val ${empty ? 'is-empty' : ''} ${cls}`} data-prop={p} disabled={!canEdit} onClick={e => onOpen(p, e.currentTarget)}>{value}</button>
+      {open && <Link to={open.to} className="ip-open" title={open.title} aria-label={open.title}><Icon name="arrow-up-right" size={14} /></Link>}</div>
   )
   return (
     <div className="ip-props">
@@ -438,8 +441,8 @@ function Properties({ issue, canEdit, onOpen }: { issue: IssueDetail; canEdit: b
       {fieldOn(team, 'cycle') && row('cycle', 'Cycle', cycle ? <><Icon name="cycle" size={14} />{cycle.name || `Cycle ${cycle.number}`}{cycle.status === 'current' && <span className="faint xsmall">current</span>}</> : <><Icon name="cycle" size={14} />No cycle</>, !cycle)}
       {team && fieldOn(team, 'estimate') && row('estimate', 'Estimate', <><Icon name="triangle" size={13} />{issue.estimate !== null ? estimateLabel(team.estimate_scale, issue.estimate) + (team.estimate_scale !== 'tshirt' ? ' points' : '') : 'No estimate'}</>, issue.estimate === null)}
       {fieldOn(team, 'due') && row('due', 'Due date', issue.due_date ? <DueChip due={issue.due_date} done={isDone(issue.state_type)} /> : <><Icon name="calendar" size={14} />No due date</>, !issue.due_date)}
-      {!issue.is_epic && (issue.epic || app.epics.some(e => e.team_id === issue.team_id)) && row('epic', 'Epic', issue.epic ? <><Icon name="epic" size={13} className="epic-mark" /><span className="ellipsis">{issue.epic.title}</span></> : <><Icon name="epic" size={13} />No epic</>, !issue.epic)}
-      {!issue.is_epic && row('parent', 'Parent', issue.parent ? <><StatusIcon state={app.state(issue.parent.state_id)} size={13} /><span className="ellipsis">{issue.parent.identifier} {issue.parent.title}</span></> : <><Icon name="subtasks" size={14} />No parent</>, !issue.parent)}
+      {!issue.is_epic && (issue.epic || app.epics.some(e => e.team_id === issue.team_id)) && row('epic', 'Epic', issue.epic ? <><Icon name="epic" size={13} className="epic-mark" /><span className="ellipsis">{issue.epic.title}</span></> : <><Icon name="epic" size={13} />No epic</>, !issue.epic, '', issue.epic ? { to: `/issue/${issue.epic.identifier}`, title: `Open epic ${issue.epic.identifier}` } : undefined)}
+      {!issue.is_epic && row('parent', 'Parent', issue.parent ? <><StatusIcon state={app.state(issue.parent.state_id)} size={13} /><span className="ellipsis">{issue.parent.identifier} {issue.parent.title}</span></> : <><Icon name="subtasks" size={14} />No parent</>, !issue.parent, '', issue.parent ? { to: `/issue/${issue.parent.identifier}`, title: `Open ${issue.parent.identifier}` } : undefined)}
     </div>
   )
 }
