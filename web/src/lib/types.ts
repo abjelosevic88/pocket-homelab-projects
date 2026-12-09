@@ -275,9 +275,11 @@ export interface DeployRun {
   started_at: string
   finished_at: string
   mine: boolean
+  /** a UI test run (the project's test commands): url is its report, kept when it failed too */
+  test?: boolean
 }
 
-export interface DeployConfig { host_id: number; dir: string; run: string[]; url: string; current?: string; check?: string; quick?: string[]; quick_check?: string }
+export interface DeployConfig { host_id: number; dir: string; run: string[]; url: string; current?: string; check?: string; quick?: string[]; quick_check?: string; test?: string[] }
 
 /** What deploying a branch would do (the project's check command); warn lines start with "!" there. */
 /** The branch lacks commits of the repository's default branch; clean = merging it in has no conflicts. */

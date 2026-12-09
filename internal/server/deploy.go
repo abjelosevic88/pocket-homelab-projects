@@ -131,6 +131,8 @@ func (s *Server) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 		MergeBase bool `json:"merge_base"`
 		// Quick: the project's quick redeploy instead of the deploy
 		Quick bool `json:"quick"`
+		// Test: the project's UI test (deploys the branch and tests it; ends with a report)
+		Test bool `json:"test"`
 	}
 	if err := decode(r, &in); err != nil || in.Branch == "" {
 		writeErr(w, http.StatusBadRequest, "pick the branch to deploy")
@@ -161,7 +163,7 @@ func (s *Server) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 		HostName string `json:"host_name"`
 	}
 	body := map[string]any{"host_id": host, "cwd": cwd, "source": "projects", "ref": is.Identifier, "branch": in.Branch,
-		"ref_url": s.cfg.BaseURL + "/issue/" + is.Identifier, "ref_label": is.Title, "merge_base": in.MergeBase, "quick": in.Quick}
+		"ref_url": s.cfg.BaseURL + "/issue/" + is.Identifier, "ref_label": is.Title, "merge_base": in.MergeBase, "quick": in.Quick, "test": in.Test}
 	var raw map[string]any
 	if err := sb.call(ctx, http.MethodPost, "/api/v1/link/deploys", body, &raw); err != nil {
 		aiFail(w, err)
@@ -175,6 +177,9 @@ func (s *Server) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 	label := d.Branch
 	if in.Quick {
 		label += " (quick)"
+	}
+	if in.Test {
+		label += " (UI test)"
 	}
 	if d.HostName != "" {
 		label += " to " + d.HostName
@@ -298,6 +303,8 @@ func (s *Server) handlePutTeamDeploy(w http.ResponseWriter, r *http.Request) {
 			// Quick, QuickCheck: redeploying the branch that runs there after a fix
 			Quick      []string `json:"quick"`
 			QuickCheck string   `json:"quick_check"`
+			// Test: deploying the branch and testing it (UI test), ending with a report address
+			Test []string `json:"test"`
 		} `json:"config"`
 		Scope string `json:"scope"` // "mine" = the caller's own deploy (any member); "" = the team's (admins)
 	}
