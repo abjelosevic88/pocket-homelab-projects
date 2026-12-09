@@ -284,27 +284,28 @@ function DeploySettings({ team, admin, hostOpts }: { team: Team; admin: boolean;
   )
 }
 
-const EMPTY_DEPLOY: DeployConfig = { host_id: 0, dir: '', run: [], url: '', current: '', check: '', quick: [], quick_check: '' }
+const EMPTY_DEPLOY: DeployConfig = { host_id: 0, dir: '', run: [], url: '', current: '', check: '', quick: [], quick_check: '', test: [] }
 
 function DeployForm({ team, scope, cfg, hostName, editable, hostOpts, onSaved, onCancel }: {
   team: Team; scope: '' | 'mine'; cfg?: DeployConfig; hostName?: string; editable: boolean; hostOpts: Option<string>[]; onSaved: () => void; onCancel?: () => void
 }) {
   const { toast } = useToast()
   const savedCfg = cfg || EMPTY_DEPLOY
-  const [f, setF] = useState({ ...savedCfg, current: savedCfg.current || '', check: savedCfg.check || '', runText: (savedCfg.run || []).join('\n'), quickText: (savedCfg.quick || []).join('\n'), quick_check: savedCfg.quick_check || '' })
+  const [f, setF] = useState({ ...savedCfg, current: savedCfg.current || '', check: savedCfg.check || '', runText: (savedCfg.run || []).join('\n'), quickText: (savedCfg.quick || []).join('\n'), quick_check: savedCfg.quick_check || '', testText: (savedCfg.test || []).join('\n') })
   const [busy, setBusy] = useState(false)
-  useEffect(() => { const c = cfg || EMPTY_DEPLOY; setF({ ...c, current: c.current || '', check: c.check || '', runText: (c.run || []).join('\n'), quickText: (c.quick || []).join('\n'), quick_check: c.quick_check || '' }) }, [cfg])
+  useEffect(() => { const c = cfg || EMPTY_DEPLOY; setF({ ...c, current: c.current || '', check: c.check || '', runText: (c.run || []).join('\n'), quickText: (c.quick || []).join('\n'), quick_check: c.quick_check || '', testText: (c.test || []).join('\n') }) }, [cfg])
   const set = (patch: Partial<typeof f>) => setF({ ...f, ...patch })
   const deployHosts = hostOpts.some(h => h.value === String(f.host_id || 0)) ? hostOpts
     : [...hostOpts, { value: String(f.host_id), label: hostName || `Machine #${f.host_id}` }]
   const run = f.runText.split('\n').map(l => l.trim()).filter(Boolean)
   const quick = f.quickText.split('\n').map(l => l.trim()).filter(Boolean)
+  const test = f.testText.split('\n').map(l => l.trim()).filter(Boolean)
   const dirty = !cfg || f.host_id !== savedCfg.host_id || f.dir !== savedCfg.dir || f.url !== savedCfg.url || (f.current || '') !== (savedCfg.current || '') || (f.check || '') !== (savedCfg.check || '') || run.join('\n') !== (savedCfg.run || []).join('\n')
-    || quick.join('\n') !== (savedCfg.quick || []).join('\n') || f.quick_check !== (savedCfg.quick_check || '')
+    || quick.join('\n') !== (savedCfg.quick || []).join('\n') || f.quick_check !== (savedCfg.quick_check || '') || test.join('\n') !== (savedCfg.test || []).join('\n')
   const save = async (clear = false) => {
     setBusy(true)
     try {
-      await api.put(`${V1}/teams/${team.key}/deploy`, { scope, config: clear ? null : { host_id: f.host_id, dir: f.dir, run, url: f.url, current: f.current, check: f.check, quick, quick_check: f.quick_check } })
+      await api.put(`${V1}/teams/${team.key}/deploy`, { scope, config: clear ? null : { host_id: f.host_id, dir: f.dir, run, url: f.url, current: f.current, check: f.check, quick, quick_check: f.quick_check, test } })
       onSaved(); toast(clear ? (scope ? 'Back to the team’s deploy' : 'Deploy removed') : 'Deploy saved')
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
@@ -333,6 +334,9 @@ function DeployForm({ team, scope, cfg, hostName, editable, hostOpts, onSaved, o
         <Field label="Quick redeploy fits when" group help={<>Optional: exits 0 when a quick redeploy of <code>$POCKET_BRANCH</code> fits; otherwise its last line says why, and only Deploy is offered.</>}>
           <input value={f.quick_check} onChange={e => set({ quick_check: e.target.value })} disabled={!editable} placeholder={'can-redeploy "$POCKET_BRANCH"'} className="mono" /></Field>
       </div>
+      <Field label="UI test" help={<>Optional: commands that deploy <code>$POCKET_BRANCH</code> and test it (screenshots, a report). Offered as UI test next to Deploy; a run in the same slot, so the branch runs there afterwards. The last line they print, an address, is the report, opened from the issue whether the test passed or failed.</>}>
+        <textarea value={f.testText} onChange={e => set({ testText: e.target.value })} rows={2} disabled={!editable} spellCheck={false} className="mono"
+          placeholder={'uitest "$POCKET_BRANCH"'} /></Field>
       {editable && <div className="row">
         {cfg && <button type="button" className="btn ghost" disabled={busy} onClick={() => save(true)}>{scope ? 'Use the team’s instead' : 'Remove'}</button>}
         {onCancel && <button type="button" className="btn ghost" disabled={busy} onClick={onCancel}>Cancel</button>}

@@ -24,6 +24,13 @@ function conflictNote(branch: string, base: string, commits: number, files: stri
 
 function failureNote(run: DeployRun, where: string) {
   const tail = (run.log || '').trim().split('\n').slice(-60).join('\n')
+  if (run.test) {
+    return `The UI test of \`${run.branch}\`${run.sha ? ` (${run.sha.slice(0, 8)})` : ''} on ${where} failed: ${run.error || 'no reason given'}.\n\n` +
+      (run.url ? `Its report (screenshots, failed checks, logs): ${run.url}\n\n` : '') +
+      (tail ? `The end of its log:\n\n\`\`\`\n${tail}\n\`\`\`\n\n` : '') +
+      `Find the cause. If the deploy failed or a page broke because of the branch's code, fix it on \`${run.branch}\` (its existing checkout or worktree; do not make a new branch), test it, commit, push, and tell me to run the UI test again. ` +
+      `If it is not in the code (the test machine, its data, the test itself), say what is wrong and exactly what I should do.`
+  }
   return `Deploying \`${run.branch}\`${run.sha ? ` (${run.sha.slice(0, 8)})` : ''} to ${where} failed: ${run.error || 'no reason given'}.\n\n` +
     (tail ? `The end of the deploy log:\n\n\`\`\`\n${tail}\n\`\`\`\n\n` : '') +
     `Find the cause. If it is in the branch's code, fix it on \`${run.branch}\` (its existing checkout or worktree; do not make a new branch), test it, commit, push, and tell me to deploy again. ` +
@@ -48,9 +55,9 @@ function useBranchCheck(issueId: number, branch: string, version: string) {
 }
 
 /** One of the issue's branches: its name and Deploy. What the deploy would do stays in the button's tooltip. */
-function BranchRow({ issueId, b, version, isLive, canDeploy, busy, deploying, starting, where, onStart, onFix }: {
-  issueId: number; b: DeployBranch; version: string; isLive: boolean; canDeploy: boolean; busy: boolean; deploying: boolean; starting: string; where: string
-  onStart: (b: DeployBranch, quick?: boolean) => void; onFix: (note: string) => void
+function BranchRow({ issueId, b, version, isLive, canDeploy, canTest, busy, deploying, testing, starting, where, onStart, onFix }: {
+  issueId: number; b: DeployBranch; version: string; isLive: boolean; canDeploy: boolean; canTest: boolean; busy: boolean; deploying: boolean; testing: boolean; starting: string; where: string
+  onStart: (b: DeployBranch, mode?: DeployMode) => void; onFix: (note: string) => void
 }) {
   const c = useBranchCheck(issueId, b.branch, version)
   const bh = c?.behind
@@ -73,19 +80,25 @@ function BranchRow({ issueId, b, version, isLive, canDeploy, busy, deploying, st
         {facts.length ? <small className={`ellipsis ${b.dirty ? 'dp-warn' : 'muted'}`}>{facts.join(' · ')}</small> : null}
         {blocked && bh && <small className="dp-warn ellipsis">Conflicts with {bh.base}: merge it into the branch first</small>}
       </span>
-      {deploying ? <span className="cc-state running dp-going"><span className="code-pulse" />Deploying</span>
+      {deploying ? <span className="cc-state running dp-going"><span className="code-pulse" />{testing ? 'Testing' : 'Deploying'}</span>
         : isLive && !busy ? <span className="cc-state ok">Live</span> : null}
       {blocked && bh && !bh.clean && <button type="button" className="btn sm" title={`The agent merges ${bh.base} into ${b.branch}, resolves the conflicts, tests and pushes`}
         onClick={() => onFix(conflictNote(b.branch, bh.base, bh.commits, bh.conflicts))}><Icon name="sparkles" size={13} />Fix with agent</button>}
       {canDeploy && !blocked && !deploying && quick && <button type="button" className="btn sm primary" disabled={busy || !!starting}
-        title={busy ? 'A deploy is running; one at a time' : `Put the new commits of ${b.branch} on ${where}, keeping what is there (the database stays)`} onClick={() => onStart(b, true)}>
+        title={busy ? 'A deploy is running; one at a time' : `Put the new commits of ${b.branch} on ${where}, keeping what is there (the database stays)`} onClick={() => onStart(b, 'quick')}>
         <Icon name="zap" size={13} />{starting === b.branch ? 'Starting…' : 'Quick redeploy'}</button>}
+      {canDeploy && canTest && !blocked && !deploying && <button type="button" className="btn sm" disabled={busy || !!starting}
+        title={busy ? 'A deploy is running; one at a time' : `Deploy ${b.branch} on ${where} and test it: what the change did, with before and after screenshots of the screens it changes, in a report${plan ? `\n\n${plan}` : ''}`}
+        onClick={() => onStart(b, 'test')}><Icon name="eye" size={13} />{starting === `${b.branch}#test` ? 'Starting…' : 'UI test'}</button>}
       {canDeploy && !blocked && !deploying && <button type="button" className="btn sm" disabled={busy || !!starting}
         title={busy ? 'A deploy is running; one at a time' : `Put ${b.branch} on ${where}${isLive ? ' again' : ''}${plan ? `\n\n${plan}` : ''}`} onClick={() => onStart(b)}>
         <Icon name="upload" size={13} />{label}</button>}
     </div>
   )
 }
+
+/** plain deploy, the quick redeploy, or a UI test (deploys the branch and tests it) */
+type DeployMode = 'deploy' | 'quick' | 'test'
 
 const toDeployBranch = (b: ServerBranch): DeployBranch =>
   ({ branch: b.branch, sha: b.sha, ahead: b.ahead, dirty: 0, path: b.path, subject: b.subject, committed_at: b.committed_at })
@@ -146,8 +159,13 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
         setRun(d)
         if (d.status !== 'running') {
           reload(); refreshDeployLive()
-          toast(d.status === 'ok' ? `Deployed ${d.branch}${d.host_name ? ` to ${d.host_name}` : ''}` : `Deploy failed: ${d.error}`, d.status === 'ok' ? undefined : 'err',
-            d.status === 'ok' && d.url ? { label: 'Open', run: () => { window.open(d.url, '_blank', 'noopener') } } : undefined)
+          if (d.test) {
+            toast(d.status === 'ok' ? `UI test passed: ${d.branch}` : `UI test failed: ${d.error}`, d.status === 'ok' ? undefined : 'err',
+              d.url ? { label: 'Report', run: () => { window.open(d.url, '_blank', 'noopener') } } : undefined)
+          } else {
+            toast(d.status === 'ok' ? `Deployed ${d.branch}${d.host_name ? ` to ${d.host_name}` : ''}` : `Deploy failed: ${d.error}`, d.status === 'ok' ? undefined : 'err',
+              d.status === 'ok' && d.url ? { label: 'Open', run: () => { window.open(d.url, '_blank', 'noopener') } } : undefined)
+          }
         }
       }).catch(() => {})
     }, 3000)
@@ -163,10 +181,10 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
   const where = info.host_name || 'the deploy server'
   const liveSha = cur && info.live?.live ? cur.sha : ''
 
-  const start = async (b: DeployBranch, quick = false) => {
-    setStarting(b.branch)
+  const start = async (b: DeployBranch, mode: DeployMode = 'deploy') => {
+    setStarting(mode === 'test' ? `${b.branch}#test` : b.branch)
     try {
-      const d = await api.post<DeployRun>(`${V1}/issues/${issue.id}/deploy`, { branch: b.branch, quick })
+      const d = await api.post<DeployRun>(`${V1}/issues/${issue.id}/deploy`, { branch: b.branch, quick: mode === 'quick', test: mode === 'test' })
       setRun(d); setShowLog(false); reload(); refreshDeployLive()
     } catch (e) { toast(errMsg(e), 'err') } finally { setStarting('') }
   }
@@ -174,7 +192,7 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
   // what runs on the target now
   let now: ReactNode
   if (running && run) {
-    now = <><b>{run.mine ? 'Deploying' : 'Someone is deploying'}</b> {run.ref && run.ref !== issue.identifier ? <>{run.ref} · </> : null}<span className="mono">{run.branch}</span> · {elapsed(run.started_at)}</>
+    now = <><b>{run.test ? (run.mine ? 'UI testing' : 'Someone is UI testing') : run.mine ? 'Deploying' : 'Someone is deploying'}</b> {run.ref && run.ref !== issue.identifier ? <>{run.ref} · </> : null}<span className="mono">{run.branch}</span> · {elapsed(run.started_at)}</>
   } else if (cur && info.live?.live) {
     now = <>Runs {cur.ref === issue.identifier ? <b>this issue</b> : cur.ref ? <b>{cur.ref}</b> : null} <span className="mono">{cur.branch}</span> · deployed {ago(cur.finished_at || cur.started_at)}{cur.mine ? ' by you' : ''}</>
   } else if (cur) {
@@ -199,7 +217,7 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
         </div>
         {branches.map(b => (
           <BranchRow key={b.branch} issueId={issue.id} b={b} version={`${b.sha}|${latest?.id || 0}|${latest?.status || ''}`}
-            isLive={!!liveSha && liveSha === b.sha} canDeploy={!!info.can_deploy} busy={running} deploying={running && run?.branch === b.branch}
+            isLive={!!liveSha && liveSha === b.sha} canDeploy={!!info.can_deploy} canTest={!!info.config.test?.length} busy={running} deploying={running && run?.branch === b.branch} testing={!!run?.test}
             starting={starting} where={where} onStart={start}
             onFix={note => { if (!fix.busy) fix.start('deploy', note) }} />
         ))}
@@ -217,13 +235,15 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
         </div>}
         {run && run.status !== 'running' && ours && (
           <div className={`dp-run ${run.status}`}>
-            <span className={`cc-state ${run.status}`}>{run.status === 'ok' ? 'Deployed' : 'Failed'}</span>
+            <span className={`cc-state ${run.status}`}>{run.test ? (run.status === 'ok' ? 'UI test passed' : 'UI test failed') : run.status === 'ok' ? 'Deployed' : 'Failed'}</span>
             <span className="ellipsis muted small"><span className="mono">{run.branch}</span>{run.sha ? <> @ <span className="mono">{short(run.sha)}</span></> : null} · took {elapsed(run.started_at, run.finished_at)}, {ago(run.finished_at)}
               {run.error ? <> · <span className="dp-warn">{run.error}</span></> : null}</span>
             <span className="spacer" style={{ flex: 1 }} />
             {run.status === 'failed' && ours && <button type="button" className="btn sm" disabled={fix.busy} title="The agent reads the error and the log, then fixes the branch or tells you what to do"
               onClick={() => fix.start('deploy', failureNote(run, where))}><Icon name="sparkles" size={13} />Fix with agent</button>}
-            {run.status === 'ok' && run.url && <a className="btn ghost sm" href={run.url} target="_blank" rel="noreferrer"><Icon name="external" size={13} />Open</a>}
+            {run.test && run.url && <a className={`btn sm${run.status === 'ok' ? ' primary' : ''}`} href={run.url} target="_blank" rel="noreferrer" title="What the change did, before and after screenshots, the checks and logs">
+              <Icon name="eye" size={13} />Report</a>}
+            {!run.test && run.status === 'ok' && run.url && <a className="btn ghost sm" href={run.url} target="_blank" rel="noreferrer"><Icon name="external" size={13} />Open</a>}
             {run.mine && <button type="button" className="btn ghost sm" onClick={() => setShowLog(v => !v)}>{showLog ? 'Hide log' : 'Log'}</button>}
           </div>
         )}
