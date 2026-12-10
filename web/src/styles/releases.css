@@ -82,3 +82,20 @@
   .rel-tr > [data-label]::before { content: attr(data-label); color: var(--muted); width: 72px; flex: none; }
   .rel-hist-act { justify-content: flex-start; grid-column: 1 / -1; }
 }
+
+/* Next release + pull requests without an issue (0.66) */
+.rel-dot.next { background: var(--accent); }
+.rel-h-sub { font-weight: 400; margin-left: 4px; }
+.rel-next { color: var(--accent); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.rel-lost { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.rel-lost > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-more { width: 22px; height: 22px; }
+.rel-sub-toggle { display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 8px 2px 4px; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.rel-sub-toggle:hover { color: var(--text); }
+.rel-prs { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.rel-pr { display: flex; align-items: center; gap: 10px; padding: 6px 10px; min-width: 0; font-size: 13px; }
+.rel-pr + .rel-pr { border-top: 1px solid var(--border); }
+.rel-pr-branch { max-width: 220px; }
+.rel-hist-unlinked { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.rel-hist-unlinked .rel-prs { background: var(--surface); }
+@media (max-width: 700px) { .rel-pr { flex-wrap: wrap; } .rel-pr-branch { display: none; } .rel-h { flex-wrap: wrap; } .rel-h-sub { flex-basis: 100%; margin: 0 0 0 17px; } }

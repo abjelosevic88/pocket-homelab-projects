@@ -7,12 +7,13 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { emitChange, useApp, useLive } from '../lib/app-context'
 import type { Team } from '../lib/types'
-import { putIssueRelease, relDateTime, relDay, requestedLabel, type ReleaseInfo, type ReleasesView, type ShipRow } from '../lib/releases'
+import { ignoreReleasePR, linkReleasePR, putIssueRelease, relDateTime, relDay, requestedLabel, type RelPR, type ReleaseInfo, type ReleasesView, type ShipRow } from '../lib/releases'
+import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { Icon } from '../components/icons'
 import { PersonAvatar, personName } from '../components/issue-bits'
 import { RequestedPopover } from '../components/issue/ReleaseBox'
 import { Select } from '../components/Select'
-import { Empty, errMsg, Loading, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
+import { Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
 import '../styles/releases.css'
 
 type When = 'all' | 'told' | '7' | '30'
@@ -34,6 +35,8 @@ export default function TeamReleases({ team }: { team: Team }) {
   const [edit, setEdit] = useState<{ row: ShipRow; at: Anchor } | null>(null)
   const [open, setOpen] = useState<number>(0)
   const [showTold, setShowTold] = useState(false)
+  const [showUnlinked, setShowUnlinked] = useState(false)
+  const [linkPR, setLinkPR] = useState<ShipRow | null>(null)
   const load = useCallback(() => {
     api.get<ReleasesView>(`${V1}/teams/${team.key}/releases`).then(r => { setV(r); setErr('') }).catch(e => setErr(errMsg(e)))
   }, [team.key])
@@ -62,13 +65,14 @@ export default function TeamReleases({ team }: { team: Team }) {
   if (err) return <div className="rel-page"><div className="callout danger"><Icon name="alert" size={15} /><span>{/404|not found/i.test(err) ? 'This workspace has no Releases yet: it needs Pocket Projects 0.65 or newer.' : err}</span></div></div>
   if (!v) return <Loading />
 
-  const ready = v.ready.filter(match), waiting = v.waiting.filter(match), told = v.told.filter(match)
+  const ready = v.ready.filter(match), next = (v.next || []).filter(match), waiting = v.waiting.filter(match), told = v.told.filter(match)
+  const pending = v.pending
   const last = v.releases[0]
-  const byId = new Map([...v.ready, ...v.waiting, ...v.told].map(x => [x.id, x]))
+  const byId = new Map([...v.ready, ...(v.next || []), ...v.waiting, ...v.told].map(x => [x.id, x]))
   const filtered = !!(client || req !== 'all' || owner || when !== 'all' || q.trim())
   const setupMissing = !v.settings.repo || !v.settings.slack_channel_id
 
-  const tick = async (x: ShipRow, body: { tested?: boolean; told?: boolean }, ok: string) => {
+  const tick = async (x: ShipRow, body: { tested?: boolean; told?: boolean; no_release?: boolean }, ok: string) => {
     setBusy(x.id)
     try {
       await putIssueRelease(x.id, body)
@@ -101,9 +105,20 @@ export default function TeamReleases({ team }: { team: Team }) {
     : v.can_test && !x.sub_total
       ? <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={e => { e.stopPropagation(); tick(x, { tested: true }, `${x.identifier} marked as tested`) }}>{busy === x.id ? <Spinner size={11} /> : <Icon name="check" size={12} />}Mark tested</button>
       : <span className="rel-wait">{x.sub_total ? `${x.sub_tested}/${x.sub_total} sub-issues` : 'Waiting'}</span>
-  const releasedCell = (x: ShipRow) => x.release_id
-    ? <span className="rel-ok" title={x.released_from ? 'All its sub-issues are live' : undefined}><Icon name="check" size={12} /><span className="ellipsis">{x.version} · {relDay(x.released_at)}</span><span className="rel-auto">auto</span></span>
-    : <span className="muted">{x.sub_total && x.sub_released ? `${x.sub_released}/${x.sub_total} live` : 'Next push'}</span>
+  const noRelease = (x: ShipRow) => tick(x, { no_release: true }, `${x.identifier} needs no release`)
+  const releasedCell = (x: ShipRow) => {
+    if (x.release_id) return <span className="rel-ok" title={x.released_from ? 'All its sub-issues are live' : undefined}><Icon name="check" size={12} /><span className="ellipsis">{x.version} · {relDay(x.released_at)}</span><span className="rel-auto">auto</span></span>
+    if (x.next) return <span className="rel-next" title={`Merged on ${pending?.branch || 'development'}: goes out with the next push`}><Icon name="git-branch" size={12} />Next push</span>
+    const lost = !pending ? 'Next push' : x.prs ? 'Not found on the way' : 'No PR linked'
+    const why = x.prs ? `Its pull request is not among those merged on ${pending?.branch || 'development'} since ${pending?.base || 'the last release'}` : 'No pull request is linked to it, so no release can carry it'
+    return <span className="rel-lost" onClick={e => e.stopPropagation()}>
+      <span className={pending ? 'rel-wait' : 'muted'} title={pending ? why : undefined}>{x.sub_total && x.sub_released ? `${x.sub_released}/${x.sub_total} live` : lost}</span>
+      {v.can_test && pending && <MenuButton label={`What to do with ${x.identifier}`} className="btn ghost icon-only sm rel-more" width={220} items={[
+        { label: 'Link its pull request…', icon: 'git-pr', onSelect: () => setLinkPR(x) },
+        { label: 'No release needed', icon: 'check-circle', onSelect: () => noRelease(x) },
+      ]}><Icon name="more" size={14} /></MenuButton>}
+    </span>
+  }
   const toldCell = (x: ShipRow) => {
     if (x.told_at) return <span className="rel-ok" title={x.told_by ? `Told by ${personName(app.person(x.told_by))}` : 'Told before tracking started'}><Icon name="check" size={12} />{relDay(x.told_at)}</span>
     const can = v.can_tell && !!x.tested_at && !!x.release_id
@@ -148,7 +163,8 @@ export default function TeamReleases({ team }: { team: Team }) {
       </span></div>}
       <div className="rel-cards">
         <div className="rel-card"><div className="rel-card-lbl">Ready to announce</div><div className="rel-card-num">{v.ready.length}</div><div className="muted xsmall">Tested + live, users not told yet</div></div>
-        <div className="rel-card"><div className="rel-card-lbl">Done, not ready yet</div><div className="rel-card-num">{v.waiting.length}</div><div className="muted xsmall">Waiting for testing or the next push</div></div>
+        <div className="rel-card"><div className="rel-card-lbl">Next release</div><div className="rel-card-num">{(v.next || []).length}</div>
+          <div className="muted xsmall">{!pending ? 'Waiting for the next push' : pending.error ? <span className="danger-text">{pending.error}</span> : <>On {pending.branch} since {pending.base}, not live yet</>}</div></div>
         <div className="rel-card"><div className="rel-card-lbl">Last push to production</div><div className="rel-card-num">{last ? last.version : '—'}</div>
           <div className="muted xsmall">{last ? <>{relDateTime(last.published_at)}{last.slack_posted_at && v.slack_channel ? <> · posted in {v.slack_channel}</> : last.slack_error ? <span className="danger-text"> · Slack: {last.slack_error}</span> : null}</> : 'No release seen yet'}</div></div>
       </div>
@@ -170,8 +186,21 @@ export default function TeamReleases({ team }: { team: Team }) {
       <h3 className="rel-h"><span className="rel-dot ready" />Ready to announce<span className="muted">{ready.length}</span></h3>
       {ready.length ? table(ready) : <div className="rel-empty muted small">{filtered ? 'Nothing matches the filters.' : 'Nothing to announce: everything tested and live has been told.'}</div>}
 
-      <h3 className="rel-h"><span className="rel-dot waiting" />Done, not ready yet<span className="muted">{waiting.length}</span></h3>
-      {waiting.length ? table(waiting) : <div className="rel-empty muted small">{filtered ? 'Nothing matches the filters.' : 'Nothing waits for testing or the next push.'}</div>}
+      {pending && <>
+        <h3 className="rel-h"><span className="rel-dot next" />Next release<span className="muted">{next.length}</span>
+          <span className="muted small rel-h-sub">merged on {pending.branch} since {pending.base}, goes live with the next push</span></h3>
+        {next.length ? table(next) : <div className="rel-empty muted small">{filtered ? 'Nothing matches the filters.' : pending.error || `No issue is merged on ${pending.branch} since ${pending.base}.`}</div>}
+        {pending.unlinked.length > 0 && <>
+          <button type="button" className="rel-sub-toggle" onClick={() => setShowUnlinked(o => !o)} aria-expanded={showUnlinked}>
+            <Icon name={showUnlinked ? 'chevron-down' : 'chevron-right'} size={12} />{pending.unlinked.length} merged pull request{pending.unlinked.length === 1 ? '' : 's'} without an issue
+            <span className="muted"> · link the ones users should hear about, ignore the rest</span></button>
+          {showUnlinked && <UnlinkedPRs team={team} repo={pending.repo} prs={pending.unlinked} canEdit={v.can_test} onChanged={load} />}
+        </>}
+      </>}
+
+      <h3 className="rel-h"><span className="rel-dot waiting" />Done, not ready yet<span className="muted">{waiting.length}</span>
+        <span className="muted small rel-h-sub">live but not tested, or done but not on its way to production</span></h3>
+      {waiting.length ? table(waiting) : <div className="rel-empty muted small">{filtered ? 'Nothing matches the filters.' : 'Nothing waits.'}</div>}
 
       <h3 className="rel-h">Release history<span className="spacer" />
         {v.can_test && v.settings.repo && <button type="button" className="btn ghost sm rel-btn" disabled={busy === -1} onClick={check} title={`Ask GitHub for new releases of ${v.settings.repo} now (it is also asked every few minutes)`}>{busy === -1 ? <Spinner size={11} /> : <Icon name="refresh" size={12} />}Check GitHub now</button>}
@@ -188,7 +217,7 @@ export default function TeamReleases({ team }: { team: Team }) {
                 <div className="rel-tr" role="row" onClick={() => setOpen(o => o === r.id ? 0 : r.id)}>
                   <span className="rel-ver"><Icon name={open === r.id ? 'chevron-down' : 'chevron-right'} size={12} />{r.url ? <a href={r.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{r.version}</a> : r.version}</span>
                   <span>{relDateTime(r.published_at)}{r.imported && <span className="faint xsmall"> · read later</span>}</span>
-                  <span>{n} issue{n === 1 ? '' : 's'}{r.parts > 0 && <span className="muted xsmall"> + {r.parts} sub-issue{r.parts === 1 ? '' : 's'}</span>}{r.note && !n && <span className="muted xsmall" title={r.note}> · {r.note}</span>}</span>
+                  <span>{n} issue{n === 1 ? '' : 's'}{r.unlinked > 0 && <span className="rel-wait xsmall" title="Merged pull requests that belong to no issue"> · {r.unlinked} PR{r.unlinked === 1 ? '' : 's'} without an issue</span>}{r.parts > 0 && <span className="muted xsmall"> + {r.parts} sub-issue{r.parts === 1 ? '' : 's'}</span>}{r.note && !n && <span className="muted xsmall" title={r.note}> · {r.note}</span>}</span>
                   <span>{!n ? <span className="faint">—</span> : all ? <span className="rel-ok"><Icon name="check" size={12} />All{r.told_at ? ` · ${relDay(r.told_at)}` : ''}</span> : <span className="rel-wait">{r.told} of {n}</span>}</span>
                   <span className="rel-hist-act" onClick={e => e.stopPropagation()}>
                     {v.can_tell && readyIn > 0 && <button type="button" className="btn sm rel-btn" disabled={busy === -r.id} onClick={() => tellAll(r)}>{busy === -r.id ? <Spinner size={11} /> : <Icon name="check" size={12} />}Mark {readyIn} told</button>}
@@ -197,6 +226,7 @@ export default function TeamReleases({ team }: { team: Team }) {
                 </div>
                 {open === r.id && <div className="rel-hist-list">
                   {!n && <div className="muted small">{r.note || 'No issues of this team in it.'}</div>}
+                  {r.unlinked > 0 && <ReleaseUnlinked team={team} release={r} canEdit={v.can_test} onChanged={load} />}
                   {r.issue_ids.map(id => { const x = byId.get(id); return x ? <Link key={id} to={`/issue/${x.identifier}`} className="rel-hist-row">
                     <span className="rel-id">{x.identifier}</span><span className="ellipsis grow">{x.title}</span>
                     <span className="muted xsmall">{requestedLabel(x)}</span>
@@ -214,8 +244,69 @@ export default function TeamReleases({ team }: { team: Team }) {
       </button>
       {showTold && (told.length ? table(told) : <div className="rel-empty muted small">{filtered ? 'Nothing matches the filters.' : 'Nothing told yet.'}</div>)}
 
+      {linkPR && <Prompt title={`Link the pull request of ${linkPR.identifier}`} placeholder={`Its number (e.g. 7418) or address`} button="Link" onClose={() => setLinkPR(null)}
+        onDone={async val => {
+          const x = linkPR; setLinkPR(null)
+          const t = val.trim(), num = t.replace(/^#/, '')
+          const url = /^\d+$/.test(num) ? `https://github.com/${v.settings.repo}/pull/${num}` : t
+          try { await api.post(`${V1}/issues/${x.id}/pull-requests`, { url }); toast(`Linked to ${x.identifier}: the release that carries it marks it live`); load() } catch (e) { toast(errMsg(e), 'err') }
+        }} />}
       {edit && <RequestedPopover anchor={edit.at} teamKey={team.key} ship={edit.row} clients={v.clients} onClose={() => setEdit(null)}
         onSave={async body => { const x = edit.row; setEdit(null); try { await putIssueRelease(x.id, body); load() } catch (e) { toast(errMsg(e), 'err') } }} />}
     </div>
   )
+}
+
+/** Merged pull requests without an issue: link one to its issue (live in its
+ *  release, if it went out already), or ignore it (not for users). */
+function UnlinkedPRs({ team, repo, prs, canEdit, onChanged }: { team: Team; repo: string; prs: RelPR[]; canEdit: boolean; onChanged: () => void }) {
+  const { toast } = useToast()
+  const [pick, setPick] = useState<{ pr: RelPR; at: Anchor } | null>(null)
+  const [gone, setGone] = useState<number[]>([])
+  const ignore = async (pr: RelPR) => {
+    setGone(g => [...g, pr.number])
+    try {
+      await ignoreReleasePR(team.key, repo, pr, true)
+      toast(`#${pr.number} ignored`, 'ok', { label: 'Undo', run: async () => { await ignoreReleasePR(team.key, repo, pr, false); setGone(g => g.filter(n => n !== pr.number)); onChanged() } })
+      onChanged()
+    } catch (e) { toast(errMsg(e), 'err'); setGone(g => g.filter(n => n !== pr.number)) }
+  }
+  return (
+    <div className="rel-prs">
+      {prs.filter(pr => !gone.includes(pr.number)).map(pr => (
+        <div key={pr.number} className="rel-pr">
+          <a href={pr.url} target="_blank" rel="noreferrer" className="rel-id">#{pr.number}</a>
+          <span className="ellipsis grow" title={pr.title}>{pr.title || pr.branch}</span>
+          <code className="muted xsmall ellipsis rel-pr-branch" title={pr.branch}>{pr.branch}</code>
+          {canEdit && <>
+            <button type="button" className="btn sm rel-btn" onClick={e => setPick({ pr, at: rectOf(e.currentTarget) })}><Icon name="link" size={12} />Link to issue</button>
+            <button type="button" className="btn ghost sm rel-btn" onClick={() => ignore(pr)} title="Not something users hear about (CI, tests, refactoring…)">Ignore</button>
+          </>}
+        </div>
+      ))}
+      {pick && <IssueSearchPicker anchor={pick.at} teamId={team.id} title={`#${pick.pr.number} belongs to…`} onClose={() => setPick(null)}
+        onPick={async is => {
+          const pr = pick.pr; setPick(null)
+          try {
+            const r = await linkReleasePR(team.key, repo, pr, is.identifier)
+            setGone(g => [...g, pr.number])
+            toast(r.live_in ? `${is.identifier} is live in ${r.live_in}` : `#${pr.number} linked to ${is.identifier}`)
+            onChanged()
+          } catch (e) { toast(errMsg(e), 'err') }
+        }} />}
+    </div>
+  )
+}
+
+/** A past release's pull requests without an issue (loaded when it is opened). */
+function ReleaseUnlinked({ team, release, canEdit, onChanged }: { team: Team; release: ReleaseInfo; canEdit: boolean; onChanged: () => void }) {
+  const [prs, setPrs] = useState<RelPR[] | null>(null)
+  useEffect(() => { api.get<{ prs: RelPR[] }>(`${V1}/teams/${team.key}/releases/${release.id}/prs`).then(r => setPrs(r.prs)).catch(() => setPrs([])) }, [team.key, release.id, release.unlinked])
+  if (!prs) return <Loading />
+  const list = prs.filter(p => !p.issue_ids.length && !p.ignored)
+  if (!list.length) return null
+  return <div className="rel-hist-unlinked">
+    <div className="muted xsmall">{list.length} pull request{list.length === 1 ? '' : 's'} without an issue</div>
+    <UnlinkedPRs team={team} repo={release.repo} prs={list} canEdit={canEdit} onChanged={onChanged} />
+  </div>
 }

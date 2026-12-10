@@ -52,8 +52,15 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
         <Icon name={released ? 'check' : 'clock'} size={13} className="rel-ico" />
         <span className="lbl">Live on prod</span>
         <span className="rel-note">{released ? <>{data.release_url ? <a href={data.release_url} target="_blank" rel="noreferrer">{x.version}</a> : x.version} · {relDay(x.released_at)}</>
-          : x.sub_total ? `${x.sub_released} of ${x.sub_total} sub-issues` : 'With the next push'}</span>
+          : x.no_release ? 'Not needed' : x.sub_total ? `${x.sub_released} of ${x.sub_total} sub-issues` : x.next ? 'On its way, next push' : 'With the next push'}</span>
       </div>
+      {!released && <label className={`rel-line rel-check ${x.no_release ? 'on' : ''}`}
+        title={x.no_release_why === 'label' ? 'One of its labels is set to need no release (Team settings → Releases)' : 'Work users don’t get through a release: config, docs, a meeting…'}>
+        <input type="checkbox" checked={!!x.no_release} disabled={busy || !data.can_test || x.no_release_why === 'label'}
+          onChange={e => put({ no_release: e.target.checked }, e.target.checked ? 'Needs no release: left out of the Releases lists' : undefined)} />
+        <span className="lbl">No release needed</span>
+        <span className="rel-note">{x.no_release_why === 'label' ? 'by its label' : ''}</span>
+      </label>}
       <label className={`rel-line rel-check ${told ? 'on' : ''}`} title={told ? undefined : tellWhy}>
         <input type="checkbox" checked={told} disabled={busy || !data.can_tell || (!told && (!tested || !released))}
           onChange={e => put({ told: e.target.checked }, e.target.checked ? 'Marked as told to users' : undefined)} />

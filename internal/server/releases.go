@@ -69,16 +69,22 @@ type releaseSettings struct {
 	SlackChannelID *int64  `json:"slack_channel_id"`
 	Announcers     []int64 `json:"announcers"`
 	Since          string  `json:"since"`
+	Branch         string  `json:"branch"`      // development branch ('' = the repository's default)
+	SkipLabels     []int64 `json:"skip_labels"` // issues with one of these labels need no release
 }
 
 func (s *Server) releaseSettingsOf(ctx context.Context, teamID int64) releaseSettings {
 	var st releaseSettings
 	var ch sql.NullInt64
-	var ann string
-	err := s.store.DB.QueryRowContext(ctx, `SELECT enabled, repo, slack_channel_id, announcers, since FROM team_releases WHERE team_id = ?`, teamID).
-		Scan(&st.Enabled, &st.Repo, &ch, &ann, &st.Since)
+	var ann, skip string
+	err := s.store.DB.QueryRowContext(ctx, `SELECT enabled, repo, slack_channel_id, announcers, since, branch, skip_labels FROM team_releases WHERE team_id = ?`, teamID).
+		Scan(&st.Enabled, &st.Repo, &ch, &ann, &st.Since, &st.Branch, &skip)
 	if err != nil {
-		return releaseSettings{Announcers: []int64{}}
+		return releaseSettings{Announcers: []int64{}, SkipLabels: []int64{}}
+	}
+	_ = json.Unmarshal([]byte(skip), &st.SkipLabels)
+	if st.SkipLabels == nil {
+		st.SkipLabels = []int64{}
 	}
 	if ch.Valid {
 		st.SlackChannelID = &ch.Int64
@@ -92,10 +98,14 @@ func (s *Server) releaseSettingsOf(ctx context.Context, teamID int64) releaseSet
 
 func (s *Server) saveReleaseSettings(ctx context.Context, teamID int64, st releaseSettings) error {
 	ann, _ := json.Marshal(st.Announcers)
-	_, err := s.store.DB.ExecContext(ctx, `INSERT INTO team_releases (team_id, enabled, repo, slack_channel_id, announcers, since, updated_at) VALUES (?,?,?,?,?,?,?)
+	if st.SkipLabels == nil {
+		st.SkipLabels = []int64{}
+	}
+	skip, _ := json.Marshal(st.SkipLabels)
+	_, err := s.store.DB.ExecContext(ctx, `INSERT INTO team_releases (team_id, enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(team_id) DO UPDATE SET enabled=excluded.enabled, repo=excluded.repo, slack_channel_id=excluded.slack_channel_id,
-		announcers=excluded.announcers, since=excluded.since, updated_at=excluded.updated_at`,
-		teamID, st.Enabled, st.Repo, ptrArgI(st.SlackChannelID), string(ann), st.Since, store.Now())
+		announcers=excluded.announcers, since=excluded.since, branch=excluded.branch, skip_labels=excluded.skip_labels, updated_at=excluded.updated_at`,
+		teamID, st.Enabled, st.Repo, ptrArgI(st.SlackChannelID), string(ann), st.Since, st.Branch, string(skip), store.Now())
 	return err
 }
 
@@ -173,7 +183,10 @@ func (s *Server) teamRepos(ctx context.Context, teamID int64) []string {
 	return out
 }
 
-var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+var (
+	repoNameRe   = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	branchNameRe = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,200}$`)
+)
 
 func (s *Server) handlePutReleaseSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -187,6 +200,8 @@ func (s *Server) handlePutReleaseSettings(w http.ResponseWriter, r *http.Request
 		Repo           *string  `json:"repo"`
 		SlackChannelID *int64   `json:"slack_channel_id"` // 0 = none
 		Announcers     *[]int64 `json:"announcers"`
+		Branch         *string  `json:"branch"`
+		SkipLabels     *[]int64 `json:"skip_labels"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -233,10 +248,34 @@ func (s *Server) handlePutReleaseSettings(w http.ResponseWriter, r *http.Request
 			st.Announcers = append(st.Announcers, id)
 		}
 	}
+	if in.Branch != nil {
+		b := strings.TrimSpace(*in.Branch)
+		if b != "" && !branchNameRe.MatchString(b) {
+			writeErr(w, http.StatusBadRequest, "that is not a branch name")
+			return
+		}
+		st.Branch = b
+	}
+	if in.SkipLabels != nil {
+		labels, _ := s.store.TeamLabels(ctx, t.ID)
+		ok := map[int64]bool{}
+		for _, l := range labels {
+			ok[l.ID] = true
+		}
+		st.SkipLabels = []int64{}
+		for _, id := range *in.SkipLabels {
+			if !ok[id] {
+				writeErr(w, http.StatusBadRequest, "choose labels of the team")
+				return
+			}
+			st.SkipLabels = append(st.SkipLabels, id)
+		}
+	}
 	if err := s.saveReleaseSettings(ctx, t.ID, st); err != nil {
 		s.fail(w, err, "release settings")
 		return
 	}
+	pendingCache.Delete(t.ID)
 	s.send(ctx, change{Kind: "team", TeamIDs: []int64{t.ID}, IDs: []int64{t.ID}})
 	writeJSON(w, http.StatusOK, map[string]any{"settings": st})
 }
@@ -401,6 +440,10 @@ type shipRow struct {
 	SubTotal      int     `json:"sub_total"`
 	SubTested     int     `json:"sub_tested"`
 	SubReleased   int     `json:"sub_released"`
+	NoRelease     bool    `json:"no_release"`     // needs no release (ticked, or a label the team skips)
+	NoReleaseWhy  string  `json:"no_release_why"` // "" | ticked | label
+	PRs           int     `json:"prs"`            // pull requests linked (its own and its sub-issues')
+	Next          bool    `json:"next"`           // merged on the development branch, not on production yet
 
 	isEpic  bool
 	ownRel  *int64
@@ -423,7 +466,8 @@ type releaseInfo struct {
 	// Filled for the view.
 	IssueIDs []int64 `json:"issue_ids"`
 	Told     int     `json:"told"`
-	Parts    int     `json:"parts"` // sub-issues in it whose issue is not live yet
+	Parts    int     `json:"parts"`    // sub-issues in it whose issue is not live yet
+	Unlinked int     `json:"unlinked"` // its pull requests that belong to no issue (not ignored)
 	ToldAt   *string `json:"told_at"`
 }
 
@@ -455,7 +499,10 @@ func (s *Server) teamReleases(ctx context.Context, teamID int64, limit int) ([]r
 // with sub-issues is tested / released once all its not canceled sub-issues are.
 // only > 0 loads that issue (and its sub-issues) only.
 func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*shipRow, error) {
-	rows, err := s.store.DB.QueryContext(ctx, `SELECT i.id, t.key, i.number, i.title, i.state_id, ws.type, i.parent_id, i.assignee_id, i.project_id,
+	skip, _ := json.Marshal(s.releaseSettingsOf(ctx, teamID).SkipLabels)
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT COALESCE(sh.no_release, 0),
+		EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label_id IN (SELECT value FROM json_each(?))),
+		(SELECT COUNT(1) FROM attachments a WHERE a.issue_id = i.id AND a.kind = 'pull_request'), i.id, t.key, i.number, i.title, i.state_id, ws.type, i.parent_id, i.assignee_id, i.project_id,
 		COALESCE(p.name, ''), i.completed_at, i.is_epic,
 		COALESCE(sh.requested, ''), sh.client_id, COALESCE(c.name, ''), COALESCE(sh.requested_user, ''),
 		sh.tested_at, sh.tested_by, sh.release_id, COALESCE(rl.version, ''), rl.published_at, sh.told_at, sh.told_by
@@ -467,7 +514,7 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		WHERE i.team_id = ? AND i.deleted_at IS NULL AND ws.type != 'canceled'
 		  AND (? = 0 OR i.id = ? OR i.parent_id = ?)
 		  AND (ws.type = 'completed' OR sh.issue_id IS NOT NULL OR i.parent_id IS NOT NULL
-		       OR EXISTS (SELECT 1 FROM issues c2 WHERE c2.parent_id = i.id AND c2.deleted_at IS NULL))`, teamID, only, only, only)
+		       OR EXISTS (SELECT 1 FROM issues c2 WHERE c2.parent_id = i.id AND c2.deleted_at IS NULL))`, string(skip), teamID, only, only, only)
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +526,8 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		var num int64
 		var parent, assignee, project, client, testedBy, rel, toldBy sql.NullInt64
 		var completed, tested, relAt, told sql.NullString
-		if err := rows.Scan(&x.ID, &key, &num, &x.Title, &x.StateID, &x.StateType, &parent, &assignee, &project, &x.ProjectName, &completed, &x.isEpic,
+		var ticked, labeled bool
+		if err := rows.Scan(&ticked, &labeled, &x.PRs, &x.ID, &key, &num, &x.Title, &x.StateID, &x.StateType, &parent, &assignee, &project, &x.ProjectName, &completed, &x.isEpic,
 			&x.Requested, &client, &x.ClientName, &x.RequestedUser, &tested, &testedBy, &rel, &x.Version, &relAt, &told, &toldBy); err != nil {
 			return nil, err
 		}
@@ -488,6 +536,12 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		x.CompletedAt, x.TestedAt, x.ReleasedAt, x.ToldAt = nullS(completed), nullS(tested), nullS(relAt), nullS(told)
 		x.TestedBy, x.ReleaseID, x.ToldBy = nullP(testedBy), nullP(rel), nullP(toldBy)
 		x.ownRel, x.ownTest = x.ReleaseID, x.TestedAt
+		switch {
+		case ticked:
+			x.NoRelease, x.NoReleaseWhy = true, "ticked"
+		case labeled:
+			x.NoRelease, x.NoReleaseWhy = true, "label"
+		}
 		out[x.ID] = x
 	}
 	if err := rows.Err(); err != nil {
@@ -502,6 +556,12 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 	sums := map[int64]*agg{}
 	for _, x := range out {
 		if x.ParentID == nil {
+			continue
+		}
+		if p := out[*x.ParentID]; p != nil {
+			p.PRs += x.PRs
+		}
+		if x.NoRelease && x.ReleaseID == nil { // non-code work under the issue: not waited for
 			continue
 		}
 		a := sums[*x.ParentID]
@@ -603,6 +663,7 @@ func (s *Server) handlePutIssueRelease(w http.ResponseWriter, r *http.Request) {
 		Requested     *string `json:"requested"` // "" | client | internal
 		ClientID      *int64  `json:"client_id"` // 0 = none
 		RequestedUser *string `json:"requested_user"`
+		NoRelease     *bool   `json:"no_release"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -704,6 +765,16 @@ func (s *Server) handlePutIssueRelease(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if in.NoRelease != nil {
+		res, _ := s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET no_release = ?, updated_at = ? WHERE issue_id = ? AND no_release != ?`, *in.NoRelease, store.Now(), is.ID, *in.NoRelease)
+		if n, _ := res.RowsAffected(); n > 0 {
+			v := "0"
+			if *in.NoRelease {
+				v = "1"
+			}
+			hist("no_release", v, "")
+		}
+	}
 	if in.Told != nil {
 		if !canTell(st, a, is.TeamID) {
 			writeErr(w, http.StatusForbidden, "only the team's announcers tick Users told (Team settings → Releases)")
@@ -761,10 +832,48 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clients, _ := s.teamClients(ctx, t.ID)
-	ready, waiting, told := []*shipRow{}, []*shipRow{}, []*shipRow{}
+	// the next release: issues merged on the development branch, not live yet
+	var pending map[string]any
+	if p := s.pendingOf(ctx, t, false); p != nil {
+		prs, ids := s.pendingMatched(ctx, t, p)
+		for _, id := range ids {
+			x := rows[id]
+			if x == nil { // not done yet: load it (and its sub-issues)
+				more, _ := s.shipRows(ctx, t.ID, id)
+				for k, v := range more {
+					if rows[k] == nil {
+						rows[k] = v
+					}
+				}
+				x = rows[id]
+			}
+			if x == nil {
+				continue
+			}
+			if x.ParentID != nil {
+				if p := rows[*x.ParentID]; p != nil {
+					x = p
+				} else if more, _ := s.shipRows(ctx, t.ID, *x.ParentID); more[*x.ParentID] != nil {
+					for k, v := range more {
+						if rows[k] == nil {
+							rows[k] = v
+						}
+					}
+					x = rows[*x.ParentID]
+				}
+			}
+			if x.ReleaseID == nil {
+				x.Next = true
+			}
+		}
+		pending = map[string]any{"repo": p.Repo, "base": p.Base, "branch": p.Branch, "at": p.At, "error": p.Error, "prs": len(prs), "unlinked": unlinked(prs)}
+	}
+	counts := s.unlinkedCounts(ctx, t)
+	ready, next, waiting, told := []*shipRow{}, []*shipRow{}, []*shipRow{}, []*shipRow{}
 	byRel := map[int64]*releaseInfo{}
 	for i := range rels {
 		byRel[rels[i].ID] = &rels[i]
+		rels[i].Unlinked = counts[rels[i].ID]
 	}
 	for _, x := range rows {
 		if x.ParentID != nil {
@@ -797,8 +906,13 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 			told = append(told, x)
 		case x.tested() && x.released():
 			ready = append(ready, x)
-		case x.released() || (x.StateType == "completed" && x.CompletedAt != nil && *x.CompletedAt >= st.Since):
-			waiting = append(waiting, x)
+		case x.released():
+			waiting = append(waiting, x) // live, not tested yet
+		case x.Next:
+			next = append(next, x)
+		case x.NoRelease:
+		case x.StateType == "completed" && x.CompletedAt != nil && *x.CompletedAt >= st.Since:
+			waiting = append(waiting, x) // done, not found on the way to production
 		}
 	}
 	newest := func(list []*shipRow, at func(*shipRow) string) {
@@ -817,6 +931,7 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 	}
 	newest(ready, func(x *shipRow) string { return val(x.ReleasedAt) })
 	newest(waiting, func(x *shipRow) string { return val(x.CompletedAt) })
+	newest(next, func(x *shipRow) string { return val(x.CompletedAt) })
 	newest(told, func(x *shipRow) string { return val(x.ToldAt) })
 	if len(told) > 300 {
 		told = told[:300]
@@ -833,7 +948,8 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings": st, "can_tell": canTell(st, a, t.ID), "can_test": a.can(t.ID, needWrite), "can_admin": a.can(t.ID, needAdmin),
-		"slack_channel": channel, "ready": ready, "waiting": waiting, "told": told, "releases": rels, "clients": clients,
+		"slack_channel": channel, "ready": ready, "next": next, "waiting": waiting, "told": told, "releases": rels, "clients": clients,
+		"pending": pending,
 	})
 }
 
@@ -988,9 +1104,14 @@ func (s *Server) recordRelease(ctx context.Context, team *store.Team, repo strin
 		return id, false, nil
 	}
 	note := ""
-	issues, err := s.releaseIssues(ctx, team, repo, rel.TagName, prev)
+	issues, prs, err := s.releaseIssues(ctx, team, repo, rel.TagName, prev)
 	if err != nil {
 		note = err.Error()
+	}
+	for _, pr := range prs {
+		_, _ = s.store.DB.ExecContext(ctx, `INSERT INTO release_prs (team_id, repo, number, release_id, title, branch, ignored, created_at) VALUES (?,?,?,?,?,?,?,?)
+			ON CONFLICT(team_id, repo, number) DO UPDATE SET release_id = COALESCE(release_prs.release_id, excluded.release_id), title = excluded.title, branch = excluded.branch`,
+			team.ID, repo, pr.Number, id, pr.Title, pr.Branch, pr.bot, store.Now())
 	}
 	marked := s.markReleased(ctx, team, id, rel.TagName, issues, imported)
 	if markTold {
@@ -998,6 +1119,7 @@ func (s *Server) recordRelease(ctx context.Context, team *store.Team, repo strin
 			_, _ = s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET told_at = ?, updated_at = ? WHERE issue_id = ? AND told_at IS NULL`, published, store.Now(), iid)
 		}
 	}
+	pendingCache.Delete(team.ID)
 	if note == "" && len(issues) == 0 {
 		note = "no merged pull request of this team's issues in it"
 	}
@@ -1006,28 +1128,51 @@ func (s *Server) recordRelease(ctx context.Context, team *store.Team, repo strin
 	return id, true, nil
 }
 
+// relPR is a pull request merged in a range of commits (a release, or the
+// development branch since the last release) and the team's issues it belongs to.
+type relPR struct {
+	Number   int     `json:"number"`
+	Title    string  `json:"title"`
+	Branch   string  `json:"branch"`
+	URL      string  `json:"url"`
+	IssueIDs []int64 `json:"issue_ids"`
+	Ignored  bool    `json:"ignored"`
+	bot      bool
+}
+
 // releaseIssues finds the team's issues in the commits between the previous
 // release and this one: merged pull requests (attached to issues, or named by
-// their branch) and identifiers in commit subjects.
-func (s *Server) releaseIssues(ctx context.Context, team *store.Team, repo, tag, prev string) ([]int64, error) {
+// their branch or title) and identifiers in commit subjects. prs = every merged
+// pull request in it, with its issues.
+func (s *Server) releaseIssues(ctx context.Context, team *store.Team, repo, tag, prev string) ([]int64, []relPR, error) {
 	tok := s.store.TeamGitHubToken(ctx, team.ID)
 	if tok == "" {
-		return nil, fmt.Errorf("add a GitHub token (Team settings → Integrations) so the release's pull requests can be read")
+		return nil, nil, fmt.Errorf("add a GitHub token (Team settings → Integrations) so the release's pull requests can be read")
 	}
 	if !repoNameRe.MatchString(repo) {
-		return nil, fmt.Errorf("not a GitHub repository: %s", repo)
+		return nil, nil, fmt.Errorf("not a GitHub repository: %s", repo)
 	}
-	base := "/repos/" + repo
 	if prev == "" {
 		var list []ghRelease
-		if err := githubGet(ctx, tok, base+"/releases?per_page=50", &list); err != nil {
-			return nil, fmt.Errorf("reading the releases: %w", err)
+		if err := githubGet(ctx, tok, "/repos/"+repo+"/releases?per_page=50", &list); err != nil {
+			return nil, nil, fmt.Errorf("reading the releases: %w", err)
 		}
 		prev = previousTag(list, tag)
 		if prev == "" {
-			return nil, fmt.Errorf("no earlier release to compare with")
+			return nil, nil, fmt.Errorf("no earlier release to compare with")
 		}
 	}
+	messages, err := compareMessages(ctx, tok, repo, prev, tag)
+	if err != nil {
+		return nil, nil, err
+	}
+	prs, texts := parseMerges(repo, messages)
+	issues := s.matchMerges(ctx, team, prs, texts)
+	return issues, prs, nil
+}
+
+// compareMessages reads the commit messages from base to head (up to 1000 commits).
+func compareMessages(ctx context.Context, tok, repo, base, head string) ([]string, error) {
 	var messages []string
 	for page := 1; page <= 10; page++ {
 		var cmp struct {
@@ -1038,9 +1183,9 @@ func (s *Server) releaseIssues(ctx context.Context, team *store.Team, repo, tag,
 				} `json:"commit"`
 			} `json:"commits"`
 		}
-		path := fmt.Sprintf("%s/compare/%s...%s?per_page=100&page=%d", base, url.PathEscape(prev), url.PathEscape(tag), page)
+		path := fmt.Sprintf("/repos/%s/compare/%s...%s?per_page=100&page=%d", repo, url.PathEscape(base), url.PathEscape(head), page)
 		if err := githubGet(ctx, tok, path, &cmp); err != nil {
-			return nil, fmt.Errorf("comparing %s with %s: %w", prev, tag, err)
+			return nil, fmt.Errorf("comparing %s with %s: %w", base, head, err)
 		}
 		for _, c := range cmp.Commits {
 			messages = append(messages, c.Commit.Message)
@@ -1049,6 +1194,74 @@ func (s *Server) releaseIssues(ctx context.Context, team *store.Team, repo, tag,
 			break
 		}
 	}
+	return messages, nil
+}
+
+// parseMerges finds the merged pull requests in commit messages ("Merge pull
+// request #N from owner/branch" + its title, or a squash "title (#N)"), and the
+// subjects of other commits (they may name issues).
+func parseMerges(repo string, messages []string) ([]relPR, []string) {
+	var prs []relPR
+	var texts []string
+	seen := map[int]bool{}
+	for _, msg := range messages {
+		lines := strings.Split(msg, "\n")
+		subject := strings.TrimSpace(lines[0])
+		var pr relPR
+		if m := mergePRRe.FindStringSubmatch(subject); m != nil {
+			pr.Number, _ = strconv.Atoi(m[1])
+			pr.Branch = m[2]
+			if i := strings.Index(pr.Branch, "/"); i > 0 { // owner/branch
+				pr.Branch = pr.Branch[i+1:]
+			}
+			for _, l := range lines[1:] { // the pull request's title
+				if l = strings.TrimSpace(l); l != "" {
+					pr.Title = l
+					break
+				}
+			}
+		} else if m := squashPRRe.FindStringSubmatch(subject); m != nil {
+			pr.Number, _ = strconv.Atoi(m[1])
+			pr.Title = strings.TrimSpace(strings.TrimSuffix(subject, m[0]))
+		} else {
+			texts = append(texts, subject)
+			continue
+		}
+		if pr.Number == 0 || seen[pr.Number] {
+			continue
+		}
+		seen[pr.Number] = true
+		pr.URL = fmt.Sprintf("https://github.com/%s/pull/%d", repo, pr.Number)
+		pr.bot = strings.HasPrefix(pr.Branch, "dependabot/") || strings.HasPrefix(pr.Branch, "renovate/")
+		pr.IssueIDs = []int64{}
+		prs = append(prs, pr)
+	}
+	return prs, texts
+}
+
+// teamPRIssues maps the team's linked pull request addresses (lower case) to their issues.
+func (s *Server) teamPRIssues(ctx context.Context, teamID int64) map[string][]int64 {
+	out := map[string][]int64{}
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT DISTINCT lower(a.url), a.issue_id FROM attachments a JOIN issues i ON i.id = a.issue_id
+		WHERE a.kind = 'pull_request' AND i.team_id = ? AND i.deleted_at IS NULL`, teamID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u string
+		var id int64
+		if rows.Scan(&u, &id) == nil {
+			out[u] = append(out[u], id)
+		}
+	}
+	return out
+}
+
+// matchMerges fills each pull request's issues (linked to it, or named in its
+// branch or title) and returns all issues found, with those named in other commits.
+func (s *Server) matchMerges(ctx context.Context, team *store.Team, prs []relPR, texts []string) []int64 {
+	linked := s.teamPRIssues(ctx, team.ID)
 	seen := map[int64]bool{}
 	var out []int64
 	add := func(id int64) {
@@ -1057,44 +1270,39 @@ func (s *Server) releaseIssues(ctx context.Context, team *store.Team, repo, tag,
 			out = append(out, id)
 		}
 	}
-	for _, msg := range messages {
-		lines := strings.Split(msg, "\n")
-		subject := strings.TrimSpace(lines[0])
-		text := subject
-		var prs []string
-		if m := mergePRRe.FindStringSubmatch(subject); m != nil {
-			prs = append(prs, m[1])
-			for _, l := range lines[1:] { // the pull request's title
-				if l = strings.TrimSpace(l); l != "" {
-					text += "\n" + l
-					break
-				}
-			}
-		} else if m := squashPRRe.FindStringSubmatch(subject); m != nil {
-			prs = append(prs, m[1])
-		}
-		for _, n := range prs {
-			rows, err := s.store.DB.QueryContext(ctx, `SELECT DISTINCT a.issue_id FROM attachments a JOIN issues i ON i.id = a.issue_id
-				WHERE a.kind = 'pull_request' AND i.team_id = ? AND i.deleted_at IS NULL AND lower(a.url) = lower(?)`,
-				team.ID, "https://github.com/"+repo+"/pull/"+n)
-			if err != nil {
-				return nil, err
-			}
-			for rows.Next() {
-				var id int64
-				if rows.Scan(&id) == nil {
-					add(id)
-				}
-			}
-			rows.Close()
-		}
+	idents := map[string]int64{}
+	byIdent := func(text string) []int64 {
+		var ids []int64
 		for _, ident := range s.teamIdents(team, text) {
-			if is := s.issueOfTeam(ctx, team, ident); is != nil {
-				add(is.ID)
+			id, ok := idents[ident]
+			if !ok {
+				if is := s.issueOfTeam(ctx, team, ident); is != nil {
+					id = is.ID
+				}
+				idents[ident] = id
+			}
+			if id > 0 {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	for i := range prs {
+		mine := map[int64]bool{}
+		for _, id := range append(linked[strings.ToLower(prs[i].URL)], byIdent(prs[i].Branch+"\n"+prs[i].Title)...) {
+			if !mine[id] {
+				mine[id] = true
+				prs[i].IssueIDs = append(prs[i].IssueIDs, id)
+				add(id)
 			}
 		}
 	}
-	return out, nil
+	for _, t := range texts {
+		for _, id := range byIdent(t) {
+			add(id)
+		}
+	}
+	return out
 }
 
 // previousTag is the newest published, non pre-release release before tag.
@@ -1154,7 +1362,7 @@ func (s *Server) markReleased(ctx context.Context, team *store.Team, id int64, v
 		var open int
 		err := s.store.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id
 			LEFT JOIN issue_ship sh ON sh.issue_id = c.id
-			WHERE c.parent_id = ? AND c.deleted_at IS NULL AND cs.type != 'canceled' AND sh.release_id IS NULL`, pid).Scan(&open)
+			WHERE c.parent_id = ? AND c.deleted_at IS NULL AND cs.type != 'canceled' AND sh.release_id IS NULL AND COALESCE(sh.no_release, 0) = 0`, pid).Scan(&open)
 		var ok int
 		_ = s.store.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM issues WHERE id = ? AND team_id = ? AND deleted_at IS NULL AND is_epic = 0`, pid, team.ID).Scan(&ok)
 		if err == nil && open == 0 && ok == 1 {
@@ -1405,6 +1613,7 @@ func (s *Server) releaseLoop(ctx context.Context) {
 		for _, id := range ids {
 			if t, err := s.store.GetTeam(ctx, id); err == nil && t.ArchivedAt == nil {
 				_, _ = s.checkReleases(ctx, t)
+				s.pendingOf(ctx, t, true)
 			}
 		}
 	}
@@ -1472,6 +1681,7 @@ func (s *Server) handleCheckReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := s.checkReleases(r.Context(), t)
+	s.pendingOf(r.Context(), t, true)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
