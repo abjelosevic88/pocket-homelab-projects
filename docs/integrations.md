@@ -171,6 +171,14 @@ team's announcers (admins when none are chosen) and only once the issue is teste
 is a client of the team (and which user there) or Internal. **Read past releases** fills the history from the
 repository's last releases without Slack messages.
 
+**Next release** shows what is merged on the development branch (Team settings → Releases; empty = the
+repository's default branch) since the last release: its issues, and the merged pull requests that match no
+issue. Those, and a past release's pull requests without an issue, can be linked to an issue (it is live at once
+if the release carried it) or ignored; Dependabot and Renovate pull requests are ignored by themselves. An issue
+that ships without a release (config, docs, a meeting) is ticked **No release needed**, or carries one of the
+labels chosen in settings; it leaves the lists and doesn't hold back its parent. A done issue with no pull
+request shows **No PR linked**, with *Link its pull request…* (a number or address).
+
 ### Pull request status without webhooks
 
 When Pocket Projects is reachable only privately, GitHub cannot deliver webhooks. Team settings → Integrations →

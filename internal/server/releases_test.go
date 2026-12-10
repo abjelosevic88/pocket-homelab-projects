@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -328,5 +329,116 @@ func TestReleasesPolled(t *testing.T) {
 	defer mu.Unlock()
 	if got.Found != 1 || n != 1 || out.Ship.Version != "v2.0.1" || posts != 1 {
 		t.Fatalf("polled: found %d, releases %d, version %q, slack posts %d", got.Found, n, out.Ship.Version, posts)
+	}
+}
+
+// The next release (development since the last release), pull requests without
+// an issue (link → live in that release, ignore), and issues that need no release.
+func TestReleasesNextAndUnlinked(t *testing.T) {
+	releaseAsync = false
+	defer func() { releaseAsync = true }()
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/acme/app":
+			w.Write([]byte(`{"default_branch":"development"}`))
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			w.Write([]byte(`[{"tag_name":"v2.0.1","published_at":"2026-12-09T15:40:00Z"},{"tag_name":"v2.0.0","published_at":"2026-12-01T10:00:00Z"}]`))
+		case strings.Contains(r.URL.Path, "/compare/v2.0.0...v2.0.1"):
+			w.Write([]byte(`{"total_commits":3,"commits":[
+				{"commit":{"message":"Merge pull request #3 from acme/web-1-login\n\nLogin"}},
+				{"commit":{"message":"Merge pull request #4 from acme/fix/gr-cc-email\n\nCc the named person"}},
+				{"commit":{"message":"Merge pull request #5 from acme/dependabot/npm/x\n\nBump x"}}]}`))
+		case strings.Contains(r.URL.Path, "/compare/v2.0.1...development"):
+			w.Write([]byte(`{"total_commits":2,"commits":[
+				{"commit":{"message":"Merge pull request #6 from acme/feat/search\n\nSearch page (WEB-3)"}},
+				{"commit":{"message":"Merge pull request #7 from acme/chore/ci\n\nFaster CI"}}]}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gh.Close()
+	oldGH := githubAPI
+	githubAPI = gh.URL
+	defer func() { githubAPI = oldGH }()
+	pendingCache = sync.Map{}
+
+	s, h := apiServer(t)
+	alex := person(t, s, h, "alex@example.com", "Alex", "admin")
+	var team store.Team
+	alex.do("POST", "/api/v1/teams", map[string]any{"name": "Web", "key": "WEB", "preset": "software"}, 201, &team)
+	done := int64(0)
+	for _, st := range team.States {
+		if st.Type == "completed" && done == 0 {
+			done = st.ID
+		}
+	}
+	for _, title := range []string{"Login", "Cc the named person", "Search page", "SOC 2 review", "Analysis"} {
+		var is store.Issue
+		alex.do("POST", "/api/v1/issues", map[string]any{"team_id": team.ID, "title": title}, 201, &is)
+		alex.do("PATCH", "/api/v1/issues/"+is.Identifier, map[string]any{"state_id": done}, 200, nil)
+	}
+	var label store.Label
+	alex.do("POST", "/api/v1/teams/WEB/labels", map[string]any{"name": "Non-code"}, 201, &label)
+	alex.do("PATCH", "/api/v1/issues/WEB-4", map[string]any{"label_ids": []int64{label.ID}}, 200, nil)
+	alex.do("PUT", "/api/v1/teams/WEB/git-token", map[string]any{"github_token": "ghp_test"}, 200, nil)
+	alex.do("PUT", "/api/v1/teams/WEB/releases/settings", map[string]any{"enabled": true, "repo": "acme/app", "skip_labels": []int64{label.ID}}, 200, nil)
+	if _, err := s.store.DB.Exec(`UPDATE team_releases SET since = '2026-12-05T00:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	alex.do("POST", "/api/v1/teams/WEB/releases/check", nil, 200, nil)
+
+	type view struct {
+		Next     []shipRow     `json:"next"`
+		Waiting  []shipRow     `json:"waiting"`
+		Releases []releaseInfo `json:"releases"`
+		Pending  struct {
+			Base, Branch string
+			Unlinked     []relPR `json:"unlinked"`
+		} `json:"pending"`
+	}
+	var v view
+	alex.do("GET", "/api/v1/teams/WEB/releases", nil, 200, &v)
+	ids := func(list []shipRow) string {
+		var o []string
+		for _, x := range list {
+			o = append(o, x.Identifier)
+		}
+		sort.Strings(o)
+		return strings.Join(o, ",")
+	}
+	// WEB-3 is on development; WEB-2 (its PR has no ID) and WEB-5 wait; WEB-4 is Non-code
+	if ids(v.Next) != "WEB-3" || ids(v.Waiting) != "WEB-1,WEB-2,WEB-5" || v.Pending.Base != "v2.0.1" || v.Pending.Branch != "development" {
+		t.Fatalf("next %s, waiting %s, pending %+v", ids(v.Next), ids(v.Waiting), v.Pending)
+	}
+	if len(v.Pending.Unlinked) != 1 || v.Pending.Unlinked[0].Number != 7 {
+		t.Fatalf("pending unlinked: %+v", v.Pending.Unlinked)
+	}
+	// v2.0.1: #4 has no issue (#5 is a bot)
+	if len(v.Releases) != 1 || v.Releases[0].Unlinked != 1 {
+		t.Fatalf("release unlinked: %+v", v.Releases)
+	}
+	var prs struct{ PRs []relPR }
+	alex.do("GET", "/api/v1/teams/WEB/releases/"+strconv.FormatInt(v.Releases[0].ID, 10)+"/prs", nil, 200, &prs)
+	if len(prs.PRs) != 3 {
+		t.Fatalf("release prs: %+v", prs.PRs)
+	}
+	// link #4 to WEB-2 → live in v2.0.1; ignore #7; WEB-5 needs no release
+	var linked struct {
+		LiveIn string `json:"live_in"`
+	}
+	alex.do("POST", "/api/v1/teams/WEB/prs/link", map[string]any{"repo": "acme/app", "number": 4, "issue": "WEB-2"}, 200, &linked)
+	if linked.LiveIn != "v2.0.1" {
+		t.Fatalf("link: %+v", linked)
+	}
+	alex.do("POST", "/api/v1/teams/WEB/prs/ignore", map[string]any{"repo": "acme/app", "number": 7, "ignored": true}, 200, nil)
+	alex.do("PUT", "/api/v1/issues/WEB-5/release", map[string]any{"no_release": true}, 200, nil)
+	alex.do("GET", "/api/v1/teams/WEB/releases", nil, 200, &v)
+	if ids(v.Waiting) != "WEB-1,WEB-2" || len(v.Pending.Unlinked) != 0 || v.Releases[0].Unlinked != 0 {
+		t.Fatalf("after: waiting %s, pending unlinked %d, release unlinked %d", ids(v.Waiting), len(v.Pending.Unlinked), v.Releases[0].Unlinked)
+	}
+	for _, x := range v.Waiting {
+		if x.Identifier == "WEB-2" && x.Version != "v2.0.1" {
+			t.Fatalf("WEB-2 not live after linking: %+v", x)
+		}
 	}
 }

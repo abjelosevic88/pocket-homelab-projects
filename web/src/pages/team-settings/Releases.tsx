@@ -21,6 +21,7 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
   const { toast } = useToast()
   const data = useAsync(() => api.get<SettingsOut>(`${V1}/teams/${team.key}/releases/settings`), [team.key])
   const [repo, setRepo] = useState<string | null>(null)
+  const [branch, setBranch] = useState<string | null>(null)
   const [count, setCount] = useState(10)
   const [markTold, setMarkTold] = useState(true)
   const [importing, setImporting] = useState(false)
@@ -35,7 +36,9 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
       if (ok) toast(ok)
     } catch (e) { toast(errMsg(e), 'err') }
   }
-  const repoValue = repo ?? st.repo
+  const repoValue = repo ?? st.repo, branchValue = branch ?? st.branch
+  const labels = (team.labels || []).filter(l => !l.is_group)
+  const skip = new Set(st.skip_labels || [])
   const members = (team.members || []).filter(m => m.role !== 'guest')
   const announcers = new Set(st.announcers)
   const readPast = async () => {
@@ -62,6 +65,19 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
               </div>
               {admin && !st.repo && repos.length > 0 && <div className="chips mt">{repos.slice(0, 6).map(r => <button key={r} type="button" className="chip" onClick={() => save({ repo: r }, 'Repository saved')}>{r}</button>)}</div>}
             </Field>
+            <Field label="Development branch" help="Where pull requests are merged before they go live. What is merged there since the last release shows as “Next release”. Empty = the repository’s default branch.">
+              <div className="row">
+                <input value={branchValue} onChange={e => setBranch(e.target.value)} placeholder="development" disabled={!admin} spellCheck={false} />
+                {admin && branch !== null && branch !== st.branch && <button className="btn sm primary" onClick={async () => { await save({ branch: branchValue.trim() }, 'Branch saved'); setBranch(null) }}>Save</button>}
+              </div>
+            </Field>
+            <Field label="Labels that need no release" help="Issues with one of these labels (e.g. Non-code) are done when they are done: they never wait for a release. A single issue can also be ticked “No release needed”.">
+              {labels.length ? <div className="chips">
+                {labels.map(l => <button key={l.id} type="button" disabled={!admin} className={`chip ${skip.has(l.id) ? 'active' : ''}`}
+                  onClick={() => save({ skip_labels: skip.has(l.id) ? st.skip_labels.filter(x => x !== l.id) : [...(st.skip_labels || []), l.id] })}>
+                  <span className="label-dot" style={{ background: l.color }} />{l.name}{skip.has(l.id) && <Icon name="check" size={12} />}</button>)}
+              </div> : <div className="muted small">The team has no labels.</div>}
+            </Field>
             <Field label="Slack channel for release messages" help={<>“New release on production – v3.17.1 … these issues are now live”, right after each release. Channels are added in <Link to={`/team/${team.key}/settings/integrations`}>Integrations → Slack</Link>.</>}>
               <Select value={st.slack_channel_id || 0} disabled={!admin} label="Slack channel" onChange={v => save({ slack_channel_id: v }, v ? 'Release messages go to Slack' : 'No Slack message for releases')}
                 options={[{ value: 0, label: 'No Slack message' }, ...channels.map(c => ({ value: c.id, label: c.name }))]} />
@@ -79,7 +95,7 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
                 <li><StatusDot status={hasToken ? 'ok' : 'warn'} /><span>{hasToken ? 'A GitHub token is saved: the commits of each release can be read.' : <>A GitHub token, to read which pull requests a release carries: <Link to={`/team/${team.key}/settings/integrations`}>Integrations → Pull request status</Link>.</>}</span></li>
                 <li><StatusDot status={st.repo ? 'ok' : 'warn'} /><span>{st.repo ? <>Releases of <b>{st.repo}</b> count.</> : 'The production repository (above).'}</span></li>
                 <li><StatusDot status={lastCheck ? (lastCheck.error ? 'error' : 'ok') : 'off'} /><span>{lastCheck ? (lastCheck.error ? <>Last check of GitHub ({ago(lastCheck.at)}) failed: {lastCheck.error}</> : <>GitHub was checked {ago(lastCheck.at)}{lastCheck.found ? `: ${lastCheck.found} new release${lastCheck.found === 1 ? '' : 's'}` : ''}.</>) : 'GitHub is asked for new releases every 3 minutes.'} A webhook is faster when GitHub can reach this box: tick <b>Releases</b> on the repository’s webhook (<Link to={`/team/${team.key}/settings/integrations`}>Integrations → Forgejo and GitHub</Link>).</span></li>
-                <li><Icon name="info" size={14} /><span>Issues of a release: the pull requests merged since the release before it (linked to issues, or with the issue’s ID in their branch), and IDs in commit titles. An issue with sub-issues is live once all of them are.</span></li>
+                <li><Icon name="info" size={14} /><span>Issues of a release: the pull requests merged since the release before it (linked to issues, or with the issue’s ID in their branch or title), and IDs in commit titles. An issue with sub-issues is live once all of them are. Pull requests that match no issue are listed on the Releases tab, to link or ignore.</span></li>
               </ul>
             </div>
           </div>}

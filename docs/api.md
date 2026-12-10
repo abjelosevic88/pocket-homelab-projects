@@ -35,8 +35,10 @@ including former identifiers after a move or a key change). Shapes are in `web/s
 | `GET/POST /teams/{…}/templates` · `PATCH/DELETE /templates/{id}` | `{name, title, description, data: {state_id, priority, estimate, assignee_id, project_id, label_ids, due_in_days, sub_issues[]}, recur: ''\|daily\|weekdays\|weekly\|monthly\|yearly, recur_interval, next_at}` |
 | `GET/POST /teams/{…}/webhooks` · `PATCH/DELETE /webhooks/{id}` · `POST /webhooks/{id}/test` | outgoing webhooks |
 | `GET /teams/{…}/git` · `POST /teams/{…}/git/rotate` | the incoming Forgejo/GitHub webhook address |
-| `GET /teams/{…}/releases` | the Releases tab: `{settings, can_tell, can_test, ready[], waiting[], told[], releases[], clients[]}` (rows = top-level issues with `requested`, `client_name`, `requested_user`, `tested_at/by`, `version`, `released_at`, `told_at/by`, sub-issue roll-up) |
-| `GET/PUT /teams/{…}/releases/settings` (admin) | `{enabled, repo: owner/name, slack_channel_id (0 = none), announcers: [user ids]}` |
+| `GET /teams/{…}/releases` | the Releases tab: `{settings, can_tell, can_test, ready[], next[], waiting[], told[], releases[], clients[], pending}` (`pending` = `{repo, base, branch, at, error, prs, unlinked[]}`: what is merged on the development branch since the last release; `next[]` = its issues; each release has `unlinked` = its pull requests without an issue) (rows = top-level issues with `requested`, `client_name`, `requested_user`, `tested_at/by`, `version`, `released_at`, `told_at/by`, sub-issue roll-up) |
+| `GET/PUT /teams/{…}/releases/settings` (admin) | `{enabled, repo: owner/name, branch (empty = the repo's default), slack_channel_id (0 = none), announcers: [user ids], skip_labels: [label ids]}` |
+| `GET /teams/{…}/releases/{id}/prs` | the pull requests a release carried: `{repo, prs: [{number, title, branch, url, issue_ids, ignored}]}` |
+| `POST /teams/{…}/prs/link {repo, number, title, branch, issue}` · `POST /teams/{…}/prs/ignore {repo, number, title, branch, ignored}` (members) | attach a merged pull request to an issue (live at once if a release carried it: `{issue, live_in}`) · leave it out of the "without an issue" lists |
 | `POST /teams/{…}/releases/check` · `POST /teams/{…}/releases/import {count, mark_told}` (admin) | ask GitHub for new releases now · read past releases (no Slack) |
 | `POST /teams/{…}/releases/{id}/told` · `POST /teams/{…}/releases/{id}/slack` (admin) | Users told on every tested issue of a release · post it in Slack again |
 | `GET/POST /teams/{…}/clients` `{name}` · `PATCH/DELETE /teams/{…}/clients/{id}` (admin) | who issues can be requested by |
@@ -67,7 +69,7 @@ an identifier), `sort` (manual/priority/updated/created/due/title/estimate/ident
 | `GET /issues/{ref}/history` · `/sub-issues` · `/relations` | |
 | `POST /issues/{ref}/relations` `{type: blocks\|blocked_by\|related\|duplicate\|duplicated_by, issue}` · `DELETE /relations/{id}` | marking a duplicate cancels it |
 | `PUT /issues/{ref}/subscription {on}` | |
-| `GET/PUT /issues/{ref}/release` `{tested?, told?, requested?: ''\|client\|internal, client_id?, requested_user?}` | Tested (members), Users told (announcers; only once tested and released), Requested by |
+| `GET/PUT /issues/{ref}/release` `{tested?, told?, no_release?, requested?: ''\|client\|internal, client_id?, requested_user?}` | Tested (members), Users told (announcers; only once tested and released), Requested by |
 | `GET/POST /issues/{ref}/comments` `{body, parent_id?}` · `PATCH/DELETE /comments/{id}` · `POST /comments/{id}/reactions {emoji}` · `POST /comments/{id}/resolve {resolved}` | @name mentions notify |
 | `GET/POST /issues/{ref}/attachments` (multipart `file` ≤100 MB, or `{url, title}`) · `DELETE /attachments/{id}` · `GET /attachments/{id}/file` | |
 | `GET/POST /issues/{ref}/contacts` `{contact_id, name, email, org, role, url}` · `DELETE /contact-links/{id}` | |
