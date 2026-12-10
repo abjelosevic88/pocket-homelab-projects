@@ -1,5 +1,5 @@
 // A team's settings: general, members, workflow, labels, cycles, templates,
-// integrations, Pocket AI and import/export. Team admins edit; everyone else reads.
+// integrations, releases, Pocket AI and import/export. Team admins edit; everyone else reads.
 import { useEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../lib/app-context'
@@ -18,10 +18,11 @@ import { ImportExportTab } from './team-settings/ImportExport'
 import { PocketAITab } from './team-settings/PocketAI'
 import { AttachmentsTab } from './team-settings/Attachments'
 import { NotesTab } from './team-settings/Notes'
+import { ReleasesTab } from './team-settings/Releases'
 import { ROLE_LABEL } from './team-settings/common'
 import '../styles/settings-ui.css'
 
-type TabId = 'general' | 'fields' | 'members' | 'workflow' | 'labels' | 'cycles' | 'templates' | 'integrations' | 'ai' | 'files' | 'notes' | 'import'
+type TabId = 'general' | 'fields' | 'members' | 'workflow' | 'labels' | 'cycles' | 'templates' | 'integrations' | 'releases' | 'ai' | 'files' | 'notes' | 'import'
 const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: 'general', label: 'General', icon: 'settings' },
   { id: 'fields', label: 'Fields', icon: 'sliders' },
@@ -31,6 +32,7 @@ const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: 'cycles', label: 'Cycles', icon: 'cycle' },
   { id: 'templates', label: 'Templates', icon: 'file-text' },
   { id: 'integrations', label: 'Integrations', icon: 'git-branch' },
+  { id: 'releases', label: 'Releases', icon: 'package' },
   { id: 'ai', label: 'Pocket AI', icon: 'sparkles' },
   { id: 'files', label: 'Attachments', icon: 'paperclip' },
   { id: 'notes', label: 'Notes', icon: 'note' },
@@ -77,6 +79,7 @@ export default function TeamSettings() {
           {tab === 'cycles' && <CyclesTab {...props} />}
           {tab === 'templates' && <TemplatesTab {...props} />}
           {tab === 'integrations' && <IntegrationsTab {...props} />}
+          {tab === 'releases' && <ReleasesTab {...props} />}
           {tab === 'ai' && <PocketAITab {...props} />}
           {tab === 'files' && <AttachmentsTab {...props} />}
           {tab === 'notes' && <NotesTab {...props} />}

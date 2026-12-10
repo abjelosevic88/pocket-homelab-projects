@@ -1,5 +1,5 @@
-// A team's issues: All / Epics / Active / Backlog / Triage / Board / Archived tabs, list or board.
-// /team/:key/:tab with tab ∈ issues | epics | active | backlog | triage | board | archived.
+// A team's issues: All / Epics / Active / Backlog / Triage / Board / Archived / Releases tabs, list or board.
+// /team/:key/:tab with tab ∈ issues | epics | active | backlog | triage | board | archived | releases.
 import { useCallback, useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
@@ -15,9 +15,10 @@ import { PersonAvatar, StatusIcon } from '../components/issue-bits'
 import { DateMenu, LabelChips, PickerMenu, TeamMark, useItems } from '../components/pickers'
 import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { Empty, Loading, Segmented, useToast, type Anchor, rectOf } from '../components/ui'
+import TeamReleases from './TeamReleases'
 import '../styles/issues.css'
 
-const TABS = ['issues', 'epics', 'active', 'backlog', 'triage', 'board', 'archived'] as const
+const TABS = ['issues', 'epics', 'active', 'backlog', 'triage', 'board', 'archived', 'releases'] as const
 type Tab = typeof TABS[number]
 
 export default function TeamIssues() {
@@ -29,7 +30,7 @@ export default function TeamIssues() {
   const storageKey = `team:${team?.id || key}:${tab}`
   const [display, setDisplay] = useStoredDisplay(storageKey)
   if (!team) return <div className="page"><Empty title="Team not found" icon="users">You may not be a member of this team. <a href="/teams" onClick={e => { e.preventDefault(); navigate('/teams') }}>See your teams</a></Empty></div>
-  if (!tab || (tab === 'triage' && !team.triage_enabled)) return <Navigate to={`/team/${team.key}/issues`} replace />
+  if (!tab || (tab === 'triage' && !team.triage_enabled) || (tab === 'releases' && !team.releases_on)) return <Navigate to={`/team/${team.key}/issues`} replace />
 
   const base: IssueFilter = { team_ids: [team.id] }
   if (tab === 'epics') base.epics = 'only'
@@ -50,6 +51,7 @@ export default function TeamIssues() {
     ...(team.triage_enabled ? [{ id: 'triage' as Tab, label: 'Triage', count: triage }] : []),
     { id: 'board', label: 'Board' },
     { id: 'archived', label: 'Archived' },
+    ...(team.releases_on ? [{ id: 'releases' as Tab, label: 'Releases' }] : []),
   ]
   const emptyText: Record<Tab, string> = {
     issues: 'Create the first issue for this team.',
@@ -57,6 +59,7 @@ export default function TeamIssues() {
     active: 'Nothing is planned or in progress.', backlog: 'The backlog is empty.',
     triage: 'Nothing waits for triage.', board: 'Create the first issue for this team.',
     archived: 'Completed and canceled issues are archived automatically after the team’s auto-archive period, or manually from an issue’s menu.',
+    releases: '',
   }
   return (
     <div className="iss-page">
@@ -68,13 +71,13 @@ export default function TeamIssues() {
           </button>)}
         </nav>
         <span className="spacer" />
-        {tab !== 'triage' && <Segmented size="sm" value={layout} onChange={setLayout} label="Layout" options={[
+        {tab !== 'triage' && tab !== 'releases' && <Segmented size="sm" value={layout} onChange={setLayout} label="Layout" options={[
           { value: 'list', label: <Icon name="rows" size={14} />, title: 'List' },
           { value: 'board', label: <Icon name="columns" size={14} />, title: 'Board' },
         ]} />}
         {team.role !== 'guest' && <button type="button" className="btn primary sm" onClick={() => openCreateIssue({ team_id: team.id, ...(tab === 'epics' ? { is_epic: true } : {}) })}><Icon name="plus" size={14} />{tab === 'epics' ? 'New epic' : 'New issue'}</button>}
       </div>
-      {tab === 'triage' ? <TriageList team={team} /> :
+      {tab === 'releases' ? <TeamReleases team={team} /> : tab === 'triage' ? <TriageList team={team} /> :
         <IssueView key={storageKey} fill filter={base} storageKey={storageKey} teamIds={[team.id]} newIssue={tab === 'epics' ? { team_id: team.id, is_epic: true } : { team_id: team.id }}
           display={display} onDisplayChange={setDisplay} defaultDisplay={defaults} emptyTitle={tab === 'archived' ? 'No archived issues' : tab === 'epics' ? 'No epics yet' : 'No issues here'} emptyText={emptyText[tab]} />}
     </div>

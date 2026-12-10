@@ -32,6 +32,8 @@ import { openTab, setTabDocks, tabDocks, tabOf } from '../lib/tabs'
 import { IssueDeploy, useIssueDeploy } from '../components/issue/Deploy'
 import { copyIssueForAI } from '../lib/issue-copy'
 import { StickyNote } from '../components/issue/StickyNote'
+import { ReleaseBox } from '../components/issue/ReleaseBox'
+import '../styles/releases.css'
 import { CodeButton, CodeConversations, type CodePanel, sameConversation, CodePanelContext, CodeSide, type IssueCode, useIssueCode } from '../components/issue/CodeWithAI'
 import '../styles/issues.css'
 
@@ -499,8 +501,10 @@ function SideExtras({ issue, code, canEdit, onChanged, onSchedule, onTask, copy,
   }
   const elapsed = running && cur ? Math.round(elapsedSecs(cur, now) / 60) : 0
   const mine = entries.filter(e => !e.started_at).slice(0, 3)
+  const team = app.team(issue.team_id)
   return (
     <>
+      {team?.releases_on && !issue.is_epic && <ReleaseBox issue={issue} canEdit={canEdit} />}
       <div className="ip-side-sec">
         <h4><Icon name="timer" size={13} />Time</h4>
         <div className="row"><span className="time-total">{fmtMinutes(issue.time_minutes) || '0 min'}</span><span className="spacer" />

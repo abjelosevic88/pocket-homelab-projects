@@ -14,7 +14,7 @@ import (
 	"github.com/abjelosevic88/pocket-homelab-projects/internal/store"
 )
 
-// Incoming Forgejo / Gitea / GitHub webhooks (push and pull_request, JSON).
+// Incoming Forgejo / Gitea / GitHub webhooks (push, pull_request and release, JSON).
 // The secret in the address identifies the team; commits and pull requests
 // mentioning one of its identifiers are attached to the issue; "fixes WEB-12"
 // completes it when pushed to the default branch or merged; an opened pull
@@ -83,6 +83,9 @@ func (s *Server) handleGitHook(w http.ResponseWriter, r *http.Request) {
 	switch event {
 	case "ping":
 		writeJSON(w, http.StatusOK, map[string]string{"ok": "pong"})
+		return
+	case "release": // a push to production (releases.go)
+		s.gitReleaseHook(w, team, body)
 		return
 	case "push":
 		branch := strings.TrimPrefix(p.Ref, "refs/heads/")
