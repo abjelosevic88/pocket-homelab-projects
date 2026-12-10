@@ -162,7 +162,7 @@ function GitHook({ teamKey }: { teamKey: string }) {
               <ol>
                 <li>Open the repository → <b>Settings → Webhooks → Add webhook → Forgejo</b>.</li>
                 <li>Target URL: the address above. HTTP method <b>POST</b>, content type <b>application/json</b>.</li>
-                <li>Trigger on <b>Custom events</b>: tick <b>Push</b> and <b>Pull request</b>.</li>
+                <li>Trigger on <b>Custom events</b>: tick <b>Push</b> and <b>Pull request</b> (and <b>Release</b> for the Releases tab).</li>
                 <li>Save, then use <b>Test delivery</b> — a push shows up on the issues it mentions.</li>
               </ol>
             </details>
@@ -171,7 +171,7 @@ function GitHook({ teamKey }: { teamKey: string }) {
               <ol>
                 <li>Open the repository → <b>Settings → Webhooks → Add webhook</b>.</li>
                 <li>Payload URL: the address above. Content type <b>application/json</b>. No secret needed.</li>
-                <li>Choose <b>Let me select individual events</b> → <b>Pushes</b> and <b>Pull requests</b>.</li>
+                <li>Choose <b>Let me select individual events</b> → <b>Pushes</b> and <b>Pull requests</b> (and <b>Releases</b> for the Releases tab).</li>
                 <li>Click <b>Add webhook</b>. GitHub must be able to reach this box (a public address).</li>
               </ol>
             </details>

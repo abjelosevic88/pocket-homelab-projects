@@ -63,6 +63,7 @@ func (s *Server) fillTeam(ctx context.Context, t *store.Team) {
 	t.Labels, _ = s.store.TeamLabels(ctx, t.ID)
 	t.Counts = s.store.TeamCounts(ctx, t.ID)
 	t.NotesFolder = s.store.TeamNotesFolder(ctx, t.ID)
+	t.ReleasesOn = s.releasesOn(ctx, t.ID)
 }
 
 func (s *Server) handleListTeams(w http.ResponseWriter, r *http.Request) {

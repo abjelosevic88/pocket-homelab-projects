@@ -195,6 +195,7 @@ function TeamGroup({ team, onNavigate }: { team: Team; onNavigate: () => void })
         <Item to={`${base}/active`} icon={<Icon name="zap" size={15} />} label="Active" count={team.counts?.started} onNavigate={onNavigate} />
         <WithAIItem to={`${base}/ai`} teamKey={team.key} onNavigate={onNavigate} />
         <Item to={`${base}/backlog`} icon={<StatusIcon type="backlog" size={15} />} label="Backlog" onNavigate={onNavigate} />
+        {team.releases_on && <Item to={`${base}/releases`} icon={<Icon name="package" size={15} />} label="Releases" onNavigate={onNavigate} />}
         {team.cycles_enabled && <Item to={`${base}/cycles`} icon={<Icon name="cycle" size={15} />} label="Cycles" onNavigate={onNavigate} />}
         <Item to={`${base}/projects`} icon={<Icon name="briefcase" size={15} />} label="Projects" onNavigate={onNavigate} />
         <Item to={`${base}/shared`} icon={<Icon name="users" size={15} />} label="Shared" onNavigate={onNavigate} />

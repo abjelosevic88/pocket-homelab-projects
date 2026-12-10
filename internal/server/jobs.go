@@ -19,6 +19,7 @@ func (s *Server) jobs(ctx context.Context) {
 	var lastCycles, lastHourly, lastPRs time.Time
 	go s.remoteInboxLoop(ctx)
 	go s.teamSpaceLoop(ctx)
+	go s.releaseLoop(ctx)
 	for {
 		now := time.Now()
 		if now.Sub(lastCycles) >= 10*time.Minute {

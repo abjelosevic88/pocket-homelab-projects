@@ -70,6 +70,8 @@ type Team struct {
 	Counts  map[string]int `json:"counts,omitempty"`
 	// The team's folder in Pocket Notes ("" = none).
 	NotesFolder string `json:"notes_folder"`
+	// The team tracks releases (Releases tab, tested / released / users told).
+	ReleasesOn bool `json:"releases_on"`
 }
 
 // TeamMember is a person on a team with their role there.

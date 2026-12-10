@@ -37,6 +37,9 @@ function historyIcon(f: string): string {
   if (f === 'archived') return 'archive'
   if (f === 'snoozed') return 'clock'
   if (f === 'team') return 'move'
+  if (f === 'released') return 'package'
+  if (f === 'tested' || f === 'users_told') return 'check-circle'
+  if (f === 'requested_by') return 'users'
   return 'edit'
 }
 
@@ -83,6 +86,10 @@ export function historySentence(h: History, isMe: (id: number | null) => boolean
     case 'git_pull_request': return <>linked the pull request <B>{to}</B></>
     case 'waits_for_sub_issues': return <>kept the issue open after <B>{h.to_value}</B>: it goes to Done when {h.to_label === '1' ? 'its last sub-issue is' : `its ${h.to_label} open sub-issues are`} done</>
     case 'deploy': return <>deployed <B>{to}</B></>
+    case 'released': return <>shipped it to production in <B>{to}</B></>
+    case 'tested': return h.to_value === '1' ? <>marked it as tested</> : <>took back Tested</>
+    case 'users_told': return h.to_value === '1' ? <>marked that users were told</> : <>took back Users told</>
+    case 'requested_by': return to ? <>set Requested by to <B>{to}</B></> : <>cleared Requested by</>
     case 'deleted': return <>moved the issue to the trash</>
     case 'restored': return <>restored the issue</>
     default: return <>changed {h.field.replace(/_/g, ' ')}{to ? <> to <B>{to}</B></> : null}</>

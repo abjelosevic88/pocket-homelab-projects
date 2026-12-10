@@ -155,6 +155,22 @@ push and pull request events). Then:
 
 Only the team's own identifiers are touched. Rotate the address if it leaks.
 
+### Releases: tested, live on production, users told
+
+Team settings → **Releases** switches on a Releases tab for the team. A release published in the chosen GitHub
+repository (`owner/name`) is a push to production; its tag is the version. The release arrives through the git
+webhook (tick **Releases** on it) or, for a box GitHub can't reach, by asking GitHub every 3 minutes with the
+team's token (also **Check GitHub now** on the tab). Its issues are the pull requests merged between the
+previous release and this one (`Merge pull request #N` and squash `(#N)` commits) that are attached to issues,
+plus issue IDs in the merged branch names and commit titles. An issue with sub-issues is released (and tested)
+once all its not canceled sub-issues are. Each new release goes to the chosen Slack channel: "New release on
+production – v3.17.1 (9 Dec 2026, 16:40). These issues are now live: …", with how many are done but not live yet.
+
+On the issue, **Tested** is one tick by any member (who and when are kept); **Users told** is only for the
+team's announcers (admins when none are chosen) and only once the issue is tested and released. **Requested by**
+is a client of the team (and which user there) or Internal. **Read past releases** fills the history from the
+repository's last releases without Slack messages.
+
 ### Pull request status without webhooks
 
 When Pocket Projects is reachable only privately, GitHub cannot deliver webhooks. Team settings → Integrations →
