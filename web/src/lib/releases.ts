@@ -7,7 +7,7 @@ export type Requested = '' | 'client' | 'internal'
 /** One issue on its way out. Roll-up: an issue with sub-issues is tested /
  *  released once all of them are (tested_from / released_from = 'sub-issues'). */
 export interface ShipRow {
-  id: number; identifier: string; title: string; state_id: number; state_type: string
+  id: number; identifier: string; title: string; state_id: number; state_type: string; state_name: string
   parent_id: number | null; assignee_id: number | null; project_id: number | null; project_name: string
   completed_at: string | null
   requested: Requested; client_id: number | null; client_name: string; requested_user: string
@@ -16,6 +16,8 @@ export interface ShipRow {
   told_at: string | null; told_by: number | null
   sub_total: number; sub_tested: number; sub_released: number
   no_release: boolean; no_release_why: '' | 'ticked' | 'label'; prs: number; next: boolean
+  /** live in this version already, with more of it merged since (next) */
+  more_since: string
 }
 
 export interface ReleaseInfo {

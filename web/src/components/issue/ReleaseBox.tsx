@@ -51,7 +51,7 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
       <div className={`rel-line ${released ? 'on' : ''}`}>
         <Icon name={released ? 'check' : 'clock'} size={13} className="rel-ico" />
         <span className="lbl">Live on prod</span>
-        <span className="rel-note">{released ? <>{data.release_url ? <a href={data.release_url} target="_blank" rel="noreferrer">{x.version}</a> : x.version} · {relDay(x.released_at)}</>
+        <span className="rel-note">{released ? <>{data.release_url ? <a href={data.release_url} target="_blank" rel="noreferrer">{x.version}</a> : x.version} · {relDay(x.released_at)}{x.next && x.more_since && <>, more in the next push</>}</>
           : x.no_release ? 'Not needed' : x.sub_total ? `${x.sub_released} of ${x.sub_total} sub-issues` : x.next ? 'On its way, next push' : 'With the next push'}</span>
       </div>
       {!released && <label className={`rel-line rel-check ${x.no_release ? 'on' : ''}`}

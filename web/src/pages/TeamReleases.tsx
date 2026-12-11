@@ -107,6 +107,7 @@ export default function TeamReleases({ team }: { team: Team }) {
       : <span className="rel-wait">{x.sub_total ? `${x.sub_tested}/${x.sub_total} sub-issues` : 'Waiting'}</span>
   const noRelease = (x: ShipRow) => tick(x, { no_release: true }, `${x.identifier} needs no release`)
   const releasedCell = (x: ShipRow) => {
+    if (x.next && x.more_since) return <span className="rel-next" title={`Live in ${x.more_since} already; more of it was merged on ${pending?.branch || 'development'} since and goes out with the next push`}><Icon name="git-branch" size={12} /><span className="ellipsis">Next push · rest live in {x.more_since}</span></span>
     if (x.release_id) return <span className="rel-ok" title={x.released_from ? 'All its sub-issues are live' : undefined}><Icon name="check" size={12} /><span className="ellipsis">{x.version} · {relDay(x.released_at)}</span><span className="rel-auto">auto</span></span>
     if (x.next) return <span className="rel-next" title={`Merged on ${pending?.branch || 'development'}: goes out with the next push`}><Icon name="git-branch" size={12} />Next push</span>
     const lost = !pending ? 'Next push' : x.prs ? 'Not found on the way' : 'No PR linked'
@@ -138,7 +139,8 @@ export default function TeamReleases({ team }: { team: Team }) {
         return (
           <div key={x.id} className="rel-tr" role="row" data-pocket-ask onClick={() => navigate(`/issue/${x.identifier}`)}>
             <span className="rel-id">{x.identifier}</span>
-            <span className="rel-title"><span className="ellipsis-2">{x.title}</span>{x.project_name && <span className="muted xsmall ellipsis">{x.project_name}</span>}</span>
+            <span className="rel-title"><span className="ellipsis-2">{x.title}</span>{(x.project_name || (x.next && x.state_type !== 'completed')) && <span className="muted xsmall ellipsis">
+              {x.next && x.state_type !== 'completed' && <span className="rel-state" title="Merged, though the issue isn't Done yet">{x.state_name || 'Not done'}</span>}{x.project_name}</span>}</span>
             <span className="rel-req">
               <button type="button" className={`rel-val ${who ? '' : 'is-empty'}`} disabled={!v.can_test} onClick={e => { e.stopPropagation(); setEdit({ row: x, at: rectOf(e.currentTarget) }) }}>
                 {x.requested && <span className={`rel-kind ${x.requested}`}>{x.requested === 'client' ? 'Client' : 'Internal'}</span>}

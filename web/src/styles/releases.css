@@ -99,3 +99,4 @@
 .rel-hist-unlinked { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .rel-hist-unlinked .rel-prs { background: var(--surface); }
 @media (max-width: 700px) { .rel-pr { flex-wrap: wrap; } .rel-pr-branch { display: none; } .rel-h { flex-wrap: wrap; } .rel-h-sub { flex-basis: 100%; margin: 0 0 0 17px; } }
+.rel-state { display: inline-block; font-size: 10.5px; line-height: 16px; padding: 0 6px; margin-right: 6px; border-radius: 8px; background: var(--warning-soft); color: var(--warning); }
