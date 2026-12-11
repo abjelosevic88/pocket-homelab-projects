@@ -419,6 +419,7 @@ type shipRow struct {
 	Title         string  `json:"title"`
 	StateID       int64   `json:"state_id"`
 	StateType     string  `json:"state_type"`
+	StateName     string  `json:"state_name"`
 	ParentID      *int64  `json:"parent_id"`
 	AssigneeID    *int64  `json:"assignee_id"`
 	ProjectID     *int64  `json:"project_id"`
@@ -444,6 +445,7 @@ type shipRow struct {
 	NoReleaseWhy  string  `json:"no_release_why"` // "" | ticked | label
 	PRs           int     `json:"prs"`            // pull requests linked (its own and its sub-issues')
 	Next          bool    `json:"next"`           // merged on the development branch, not on production yet
+	MoreSince     string  `json:"more_since"`     // live in this version already, with more work merged since (Next)
 
 	isEpic  bool
 	ownRel  *int64
@@ -502,7 +504,7 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 	skip, _ := json.Marshal(s.releaseSettingsOf(ctx, teamID).SkipLabels)
 	rows, err := s.store.DB.QueryContext(ctx, `SELECT COALESCE(sh.no_release, 0),
 		EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label_id IN (SELECT value FROM json_each(?))),
-		(SELECT COUNT(1) FROM attachments a WHERE a.issue_id = i.id AND a.kind = 'pull_request'), i.id, t.key, i.number, i.title, i.state_id, ws.type, i.parent_id, i.assignee_id, i.project_id,
+		(SELECT COUNT(1) FROM attachments a WHERE a.issue_id = i.id AND a.kind = 'pull_request'), i.id, t.key, i.number, i.title, i.state_id, ws.type, ws.name, i.parent_id, i.assignee_id, i.project_id,
 		COALESCE(p.name, ''), i.completed_at, i.is_epic,
 		COALESCE(sh.requested, ''), sh.client_id, COALESCE(c.name, ''), COALESCE(sh.requested_user, ''),
 		sh.tested_at, sh.tested_by, sh.release_id, COALESCE(rl.version, ''), rl.published_at, sh.told_at, sh.told_by
@@ -513,8 +515,8 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		LEFT JOIN releases rl ON rl.id = sh.release_id
 		WHERE i.team_id = ? AND i.deleted_at IS NULL AND ws.type != 'canceled'
 		  AND (? = 0 OR i.id = ? OR i.parent_id = ?)
-		  AND (ws.type = 'completed' OR sh.issue_id IS NOT NULL OR i.parent_id IS NOT NULL
-		       OR EXISTS (SELECT 1 FROM issues c2 WHERE c2.parent_id = i.id AND c2.deleted_at IS NULL))`, string(skip), teamID, only, only, only)
+		  AND (i.id = ? OR ws.type = 'completed' OR sh.issue_id IS NOT NULL OR i.parent_id IS NOT NULL
+		       OR EXISTS (SELECT 1 FROM issues c2 WHERE c2.parent_id = i.id AND c2.deleted_at IS NULL))`, string(skip), teamID, only, only, only, only)
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +529,7 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		var parent, assignee, project, client, testedBy, rel, toldBy sql.NullInt64
 		var completed, tested, relAt, told sql.NullString
 		var ticked, labeled bool
-		if err := rows.Scan(&ticked, &labeled, &x.PRs, &x.ID, &key, &num, &x.Title, &x.StateID, &x.StateType, &parent, &assignee, &project, &x.ProjectName, &completed, &x.isEpic,
+		if err := rows.Scan(&ticked, &labeled, &x.PRs, &x.ID, &key, &num, &x.Title, &x.StateID, &x.StateType, &x.StateName, &parent, &assignee, &project, &x.ProjectName, &completed, &x.isEpic,
 			&x.Requested, &client, &x.ClientName, &x.RequestedUser, &tested, &testedBy, &rel, &x.Version, &relAt, &told, &toldBy); err != nil {
 			return nil, err
 		}
@@ -639,6 +641,20 @@ func (s *Server) issueReleaseOut(ctx context.Context, a *access, is *store.Issue
 		_ = s.store.DB.QueryRowContext(ctx, `SELECT sh.requested, sh.client_id, COALESCE(c.name, ''), sh.requested_user FROM issue_ship sh
 			LEFT JOIN team_clients c ON c.id = sh.client_id WHERE sh.issue_id = ?`, is.ID).Scan(&row.Requested, &client, &row.ClientName, &row.RequestedUser)
 		row.ClientID = nullP(client)
+	}
+	if st.Enabled && row.StateType != "" {
+		if t, err := s.store.GetTeam(ctx, is.TeamID); err == nil && t != nil {
+			if p := s.pendingOf(ctx, t, false); p != nil {
+				_, ids := s.pendingMatched(ctx, t, p)
+				var mine []int64 // the issue itself or one of its sub-issues
+				for _, id := range ids {
+					if rows[id] != nil {
+						mine = append(mine, id)
+					}
+				}
+				s.markNext(ctx, is.TeamID, rows, mine)
+			}
+		}
 	}
 	out["ship"] = row
 	if row.ReleaseID != nil {
@@ -836,36 +852,7 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 	var pending map[string]any
 	if p := s.pendingOf(ctx, t, false); p != nil {
 		prs, ids := s.pendingMatched(ctx, t, p)
-		for _, id := range ids {
-			x := rows[id]
-			if x == nil { // not done yet: load it (and its sub-issues)
-				more, _ := s.shipRows(ctx, t.ID, id)
-				for k, v := range more {
-					if rows[k] == nil {
-						rows[k] = v
-					}
-				}
-				x = rows[id]
-			}
-			if x == nil {
-				continue
-			}
-			if x.ParentID != nil {
-				if p := rows[*x.ParentID]; p != nil {
-					x = p
-				} else if more, _ := s.shipRows(ctx, t.ID, *x.ParentID); more[*x.ParentID] != nil {
-					for k, v := range more {
-						if rows[k] == nil {
-							rows[k] = v
-						}
-					}
-					x = rows[*x.ParentID]
-				}
-			}
-			if x.ReleaseID == nil {
-				x.Next = true
-			}
-		}
+		s.markNext(ctx, t.ID, rows, ids)
 		pending = map[string]any{"repo": p.Repo, "base": p.Base, "branch": p.Branch, "at": p.At, "error": p.Error, "prs": len(prs), "unlinked": unlinked(prs)}
 	}
 	counts := s.unlinkedCounts(ctx, t)
@@ -902,14 +889,14 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		switch {
+		case x.Next: // more of it is on its way, even when a part is live or told already
+			next = append(next, x)
 		case x.ToldAt != nil:
 			told = append(told, x)
 		case x.tested() && x.released():
 			ready = append(ready, x)
 		case x.released():
 			waiting = append(waiting, x) // live, not tested yet
-		case x.Next:
-			next = append(next, x)
 		case x.NoRelease:
 		case x.StateType == "completed" && x.CompletedAt != nil && *x.CompletedAt >= st.Since:
 			waiting = append(waiting, x) // done, not found on the way to production
@@ -951,6 +938,43 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 		"slack_channel": channel, "ready": ready, "next": next, "waiting": waiting, "told": told, "releases": rels, "clients": clients,
 		"pending": pending,
 	})
+}
+
+// markNext sets Next on the issues merged on the development branch (ids) and
+// on their issue when they are sub-issues, loading the ones rows doesn't hold
+// (not done yet). One already live in an earlier release keeps it and says
+// MoreSince: what was merged after that release is not on production yet.
+func (s *Server) markNext(ctx context.Context, teamID int64, rows map[int64]*shipRow, ids []int64) {
+	load := func(id int64) *shipRow {
+		if x := rows[id]; x != nil {
+			return x
+		}
+		more, _ := s.shipRows(ctx, teamID, id) // not done yet: it and its sub-issues
+		for k, v := range more {
+			if rows[k] == nil {
+				rows[k] = v
+			}
+		}
+		return rows[id]
+	}
+	next := func(x *shipRow) {
+		x.Next = true
+		if x.ReleaseID != nil && x.MoreSince == "" {
+			x.MoreSince = x.Version
+		}
+	}
+	for _, id := range ids {
+		x := load(id)
+		if x == nil {
+			continue
+		}
+		next(x)
+		if x.ParentID != nil {
+			if p := load(*x.ParentID); p != nil && !p.isEpic {
+				next(p)
+			}
+		}
+	}
 }
 
 // handleReleaseTold ticks Users told on every issue of the release that is tested.
@@ -1224,7 +1248,11 @@ func parseMerges(repo string, messages []string) ([]relPR, []string) {
 			pr.Number, _ = strconv.Atoi(m[1])
 			pr.Title = strings.TrimSpace(strings.TrimSuffix(subject, m[0]))
 		} else {
-			texts = append(texts, subject)
+			// "Merge branch / remote-tracking branch / origin/x into y" only keeps a
+			// branch up to date: the issues it names come with their own pull request
+			if !strings.HasPrefix(subject, "Merge ") {
+				texts = append(texts, subject)
+			}
 			continue
 		}
 		if pr.Number == 0 || seen[pr.Number] {
@@ -1289,7 +1317,7 @@ func (s *Server) matchMerges(ctx context.Context, team *store.Team, prs []relPR,
 	}
 	for i := range prs {
 		mine := map[int64]bool{}
-		for _, id := range append(linked[strings.ToLower(prs[i].URL)], byIdent(prs[i].Branch+"\n"+prs[i].Title)...) {
+		for _, id := range append(linked[strings.ToLower(prs[i].URL)], byIdent(s.branchIdent(team, prs[i].Branch)+"\n"+prs[i].Title)...) {
 			if !mine[id] {
 				mine[id] = true
 				prs[i].IssueIDs = append(prs[i].IssueIDs, id)
@@ -1303,6 +1331,15 @@ func (s *Server) matchMerges(ctx context.Context, team *store.Team, prs []relPR,
 		}
 	}
 	return out
+}
+
+// branchIdent is the issue a branch is for: the first identifier in its name
+// ("ath-811-follow-up-on-ath-790" is ATH-811's, not ATH-790's).
+func (s *Server) branchIdent(team *store.Team, branch string) string {
+	if ids := s.teamIdents(team, branch); len(ids) > 0 {
+		return ids[0]
+	}
+	return ""
 }
 
 // previousTag is the newest published, non pre-release release before tag.
@@ -1328,14 +1365,18 @@ func previousTag(list []ghRelease, tag string) string {
 	return best
 }
 
-// markReleased marks issues (not released yet) as released in release id, then
-// their issue when all its not canceled sub-issues are live. Returns the ids marked.
+// markReleased marks issues as released in release id (not released yet, or
+// last released in an older release: work merged later went out with this
+// one), then their issue when all its not canceled sub-issues are live.
+// Returns the ids marked.
 func (s *Server) markReleased(ctx context.Context, team *store.Team, id int64, version string, issues []int64, imported bool) []int64 {
 	who := s.systemActor("git")
 	var marked []int64
 	mark := func(iid int64) bool {
 		res, err := s.store.DB.ExecContext(ctx, `INSERT INTO issue_ship (issue_id, release_id, updated_at) VALUES (?,?,?)
-			ON CONFLICT(issue_id) DO UPDATE SET release_id = excluded.release_id, updated_at = excluded.updated_at WHERE issue_ship.release_id IS NULL`,
+			ON CONFLICT(issue_id) DO UPDATE SET release_id = excluded.release_id, updated_at = excluded.updated_at
+			WHERE issue_ship.release_id IS NULL OR (issue_ship.release_id != excluded.release_id
+			  AND (SELECT published_at FROM releases WHERE id = issue_ship.release_id) < (SELECT published_at FROM releases WHERE id = excluded.release_id))`,
 			iid, id, store.Now())
 		if err != nil {
 			return false

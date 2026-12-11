@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -440,5 +441,131 @@ func TestReleasesNextAndUnlinked(t *testing.T) {
 		if x.Identifier == "WEB-2" && x.Version != "v2.0.1" {
 			t.Fatalf("WEB-2 not live after linking: %+v", x)
 		}
+	}
+}
+
+// Work merged after an issue went live, issues not Done yet, and branches
+// naming another issue ("web-3-follow-up-on-web-2") all line up with what is
+// really on the development branch.
+func TestReleasesNextMoreSinceAndInProgress(t *testing.T) {
+	releaseAsync = false
+	defer func() { releaseAsync = true }()
+	third := false
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/acme/app":
+			w.Write([]byte(`{"default_branch":"development"}`))
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			list := `{"tag_name":"v2.0.1","published_at":"2026-12-09T15:40:00Z"},{"tag_name":"v2.0.0","published_at":"2026-12-01T10:00:00Z"}`
+			if third {
+				list = `{"tag_name":"v2.0.2","published_at":"2026-12-10T15:40:00Z"},` + list
+			}
+			w.Write([]byte("[" + list + "]"))
+		case strings.Contains(r.URL.Path, "/compare/v2.0.0...v2.0.1"):
+			w.Write([]byte(`{"total_commits":2,"commits":[
+				{"commit":{"message":"Merge pull request #3 from acme/web-1-login\n\nLogin, part 1"}},
+				{"commit":{"message":"Merge pull request #4 from acme/web-2-cc\n\nCc the named person"}}]}`))
+		case strings.Contains(r.URL.Path, "/compare/v2.0.1...development"), strings.Contains(r.URL.Path, "/compare/v2.0.1...v2.0.2"):
+			w.Write([]byte(`{"total_commits":3,"commits":[
+				{"commit":{"message":"Merge pull request #6 from acme/fix/web-1-login-part-2\n\nLogin, part 2 of 2"}},
+				{"commit":{"message":"Merge remote-tracking branch 'origin/development' into alex/web-3-search-follow-up-on-web-2"}},
+				{"commit":{"message":"Merge pull request #8 from acme/alex/web-3-search-follow-up-on-web-2\n\nSearch page"}}]}`))
+		case strings.Contains(r.URL.Path, "/compare/v2.0.2...development"):
+			w.Write([]byte(`{"total_commits":0,"commits":[]}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gh.Close()
+	oldGH := githubAPI
+	githubAPI = gh.URL
+	defer func() { githubAPI = oldGH }()
+	pendingCache = sync.Map{}
+
+	s, h := apiServer(t)
+	alex := person(t, s, h, "alex@example.com", "Alex", "admin")
+	var team store.Team
+	alex.do("POST", "/api/v1/teams", map[string]any{"name": "Web", "key": "WEB", "preset": "software"}, 201, &team)
+	var done, started int64
+	for _, st := range team.States {
+		if st.Type == "completed" && done == 0 {
+			done = st.ID
+		}
+		if st.Type == "started" && started == 0 {
+			started = st.ID
+		}
+	}
+	for i, title := range []string{"Login", "Cc the named person", "Search page"} {
+		var is store.Issue
+		alex.do("POST", "/api/v1/issues", map[string]any{"team_id": team.ID, "title": title}, 201, &is)
+		state := done
+		if i == 2 {
+			state = started // WEB-3 is still being worked on
+		}
+		alex.do("PATCH", "/api/v1/issues/"+is.Identifier, map[string]any{"state_id": state}, 200, nil)
+	}
+	alex.do("PUT", "/api/v1/teams/WEB/git-token", map[string]any{"github_token": "ghp_test"}, 200, nil)
+	alex.do("PUT", "/api/v1/teams/WEB/releases/settings", map[string]any{"enabled": true, "repo": "acme/app"}, 200, nil)
+	if _, err := s.store.DB.Exec(`UPDATE team_releases SET since = '2026-12-05T00:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	alex.do("POST", "/api/v1/teams/WEB/releases/check", nil, 200, nil)
+
+	type view struct {
+		Next    []shipRow `json:"next"`
+		Waiting []shipRow `json:"waiting"`
+	}
+	find := func(list []shipRow, id string) *shipRow {
+		for i := range list {
+			if list[i].Identifier == id {
+				return &list[i]
+			}
+		}
+		return nil
+	}
+	var v view
+	alex.do("GET", "/api/v1/teams/WEB/releases", nil, 200, &v)
+	// WEB-1 is live in v2.0.1 but part 2 is only on development; WEB-3 is
+	// merged though not Done; WEB-2 is only named in WEB-3's branch
+	if len(v.Next) != 2 {
+		t.Fatalf("next: %+v", v.Next)
+	}
+	if x := find(v.Next, "WEB-1"); x == nil || x.MoreSince != "v2.0.1" || x.Version != "v2.0.1" {
+		t.Fatalf("WEB-1: %+v", x)
+	}
+	if x := find(v.Next, "WEB-3"); x == nil || x.StateType != "started" || x.StateName == "" || x.ReleaseID != nil {
+		t.Fatalf("WEB-3: %+v", x)
+	}
+	if x := find(v.Waiting, "WEB-2"); x == nil || x.Version != "v2.0.1" || x.Next {
+		t.Fatalf("WEB-2: %+v", x)
+	}
+	var box struct{ Ship shipRow }
+	alex.do("GET", "/api/v1/issues/WEB-1/release", nil, 200, &box)
+	if !box.Ship.Next || box.Ship.MoreSince != "v2.0.1" {
+		t.Fatalf("WEB-1 box: %+v", box.Ship)
+	}
+
+	// v2.0.2 carries part 2 and the search page
+	third = true
+	alex.do("POST", "/api/v1/teams/WEB/releases/check", nil, 200, nil)
+	alex.do("GET", "/api/v1/teams/WEB/releases", nil, 200, &v)
+	if len(v.Next) != 0 {
+		t.Fatalf("next after v2.0.2: %+v", v.Next)
+	}
+	for id, want := range map[string]string{"WEB-1": "v2.0.2", "WEB-2": "v2.0.1", "WEB-3": "v2.0.2"} {
+		if x := find(v.Waiting, id); x == nil || x.Version != want {
+			t.Fatalf("%s after v2.0.2: %+v (want %s)", id, x, want)
+		}
+	}
+	// an older release read again never moves an issue back
+	var relID int64
+	if err := s.store.DB.QueryRow(`SELECT id FROM releases WHERE version = 'v2.0.1'`).Scan(&relID); err != nil {
+		t.Fatal(err)
+	}
+	var w1 int64
+	_ = s.store.DB.QueryRow(`SELECT id FROM issues WHERE number = 1`).Scan(&w1)
+	team2, _ := s.store.GetTeam(context.Background(), team.ID)
+	if got := s.markReleased(context.Background(), team2, relID, "v2.0.1", []int64{w1}, true); len(got) != 0 {
+		t.Fatalf("moved back: %v", got)
 	}
 }
