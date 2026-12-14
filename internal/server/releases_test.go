@@ -569,3 +569,96 @@ func TestReleasesNextMoreSinceAndInProgress(t *testing.T) {
 		t.Fatalf("moved back: %v", got)
 	}
 }
+
+// A big release is read to its last commit (not just the first 1000), a
+// release recorded before that is read again once, and an issue that moves on
+// to a newer release loses its automatic "users told".
+func TestReleasesBigAndReadAgain(t *testing.T) {
+	releaseAsync = false
+	defer func() { releaseAsync = true }()
+	page := func(w http.ResponseWriter, r *http.Request, total int, at map[int]string) {
+		p, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if p == 0 {
+			p = 1
+		}
+		var commits []string
+		for i := (p-1)*100 + 1; i <= min(p*100, total); i++ {
+			msg := "chore: commit " + strconv.Itoa(i)
+			if m, ok := at[i]; ok {
+				msg = m
+			}
+			b, _ := json.Marshal(msg)
+			commits = append(commits, `{"commit":{"message":`+string(b)+`}}`)
+		}
+		w.Write([]byte(`{"total_commits":` + strconv.Itoa(total) + `,"commits":[` + strings.Join(commits, ",") + `]}`))
+	}
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/acme/app":
+			w.Write([]byte(`{"default_branch":"development"}`))
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			w.Write([]byte(`[{"tag_name":"v2.0.2","published_at":"2026-12-10T15:40:00Z"},{"tag_name":"v2.0.1","published_at":"2026-12-09T15:40:00Z"},{"tag_name":"v2.0.0","published_at":"2026-12-01T10:00:00Z"}]`))
+		case strings.Contains(r.URL.Path, "/compare/v2.0.0...v2.0.1"):
+			// recorded before as read up to commit 1000: WEB-3 comes later
+			page(w, r, 1200, map[int]string{10: "Merge pull request #4 from acme/web-2-search\n\nSearch", 1150: "Merge pull request #6 from acme/web-3-export\n\nExport"})
+		case strings.Contains(r.URL.Path, "/compare/v2.0.1...v2.0.2"):
+			page(w, r, 2289, map[int]string{5: "Merge pull request #7 from acme/web-2-search-more\n\nSearch, more", 2250: "Merge pull request #9 from acme/web-1-login\n\nLogin"})
+		case strings.Contains(r.URL.Path, "/compare/v2.0.2...development"):
+			w.Write([]byte(`{"total_commits":0,"commits":[]}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gh.Close()
+	oldGH := githubAPI
+	githubAPI = gh.URL
+	defer func() { githubAPI = oldGH }()
+
+	s, h := apiServer(t)
+	alex := person(t, s, h, "alex@example.com", "Alex", "admin")
+	var team store.Team
+	alex.do("POST", "/api/v1/teams", map[string]any{"name": "Web", "key": "WEB", "preset": "software"}, 201, &team)
+	for _, title := range []string{"Login", "Search", "Export"} {
+		alex.do("POST", "/api/v1/issues", map[string]any{"team_id": team.ID, "title": title}, 201, nil)
+	}
+	alex.do("PUT", "/api/v1/teams/WEB/git-token", map[string]any{"github_token": "ghp_test"}, 200, nil)
+	alex.do("PUT", "/api/v1/teams/WEB/releases/settings", map[string]any{"enabled": true, "repo": "acme/app"}, 200, nil)
+	// v2.0.1 came in through Read past releases (users told) before every
+	// commit was read: WEB-2 was found, WEB-3 was missed
+	var relID int64
+	if err := s.store.DB.QueryRow(`INSERT INTO releases (team_id, repo, version, url, published_at, imported, auto_told, read_all, created_at)
+		VALUES (?, 'acme/app', 'v2.0.1', '', '2026-12-09T15:40:00Z', 1, 1, 0, '2026-12-09T15:41:00Z') RETURNING id`, team.ID).Scan(&relID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.DB.Exec(`INSERT INTO issue_ship (issue_id, release_id, told_at, updated_at)
+		SELECT id, ?, '2026-12-09T15:40:00Z', '2026-12-09T15:41:00Z' FROM issues WHERE number = 2`, relID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.DB.Exec(`UPDATE team_releases SET since = '2026-12-09T16:00:00Z'`); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Found int }
+	alex.do("POST", "/api/v1/teams/WEB/releases/check", nil, 200, &got)
+	type ship struct {
+		Ship shipRow `json:"ship"`
+	}
+	var one, two, three ship
+	alex.do("GET", "/api/v1/issues/WEB-1/release", nil, 200, &one)
+	alex.do("GET", "/api/v1/issues/WEB-2/release", nil, 200, &two)
+	alex.do("GET", "/api/v1/issues/WEB-3/release", nil, 200, &three)
+	if got.Found != 1 || one.Ship.Version != "v2.0.2" {
+		t.Fatalf("big release: found %d, WEB-1 in %q", got.Found, one.Ship.Version)
+	}
+	if three.Ship.Version != "v2.0.1" || three.Ship.ToldAt == nil {
+		t.Fatalf("read again: WEB-3 in %q, told %v", three.Ship.Version, three.Ship.ToldAt)
+	}
+	if two.Ship.Version != "v2.0.2" || two.Ship.ToldAt != nil {
+		t.Fatalf("moved on: WEB-2 in %q, told %v", two.Ship.Version, two.Ship.ToldAt)
+	}
+	var prs, unread int
+	_ = s.store.DB.QueryRow(`SELECT COUNT(1) FROM release_prs`).Scan(&prs)
+	_ = s.store.DB.QueryRow(`SELECT COUNT(1) FROM releases WHERE read_all = 0`).Scan(&unread)
+	if prs != 4 || unread != 0 {
+		t.Fatalf("pull requests %d, releases still to read %d", prs, unread)
+	}
+}
