@@ -1115,8 +1115,8 @@ func (s *Server) recordRelease(ctx context.Context, team *store.Team, repo strin
 	if t, err := time.Parse(time.RFC3339, published); err == nil {
 		published = t.UTC().Format(time.RFC3339Nano)
 	}
-	res, err := s.store.DB.ExecContext(ctx, `INSERT OR IGNORE INTO releases (team_id, repo, version, url, published_at, imported, created_at) VALUES (?,?,?,?,?,?,?)`,
-		team.ID, repo, rel.TagName, rel.HTMLURL, published, imported, store.Now())
+	res, err := s.store.DB.ExecContext(ctx, `INSERT OR IGNORE INTO releases (team_id, repo, version, url, published_at, imported, auto_told, read_all, created_at) VALUES (?,?,?,?,?,?,?,1,?)`,
+		team.ID, repo, rel.TagName, rel.HTMLURL, published, imported, markTold, store.Now())
 	if err != nil {
 		return 0, false, err
 	}
@@ -1132,12 +1132,19 @@ func (s *Server) recordRelease(ctx context.Context, team *store.Team, repo strin
 	if err != nil {
 		note = err.Error()
 	}
+	s.applyRelease(ctx, team, repo, id, rel.TagName, published, issues, prs, imported, markTold, note)
+	return id, true, nil
+}
+
+// applyRelease stores what was found in a release: its pull requests, its
+// issues live in it, "users told" when its issues count as told already.
+func (s *Server) applyRelease(ctx context.Context, team *store.Team, repo string, id int64, version, published string, issues []int64, prs []relPR, imported, markTold bool, note string) {
 	for _, pr := range prs {
 		_, _ = s.store.DB.ExecContext(ctx, `INSERT INTO release_prs (team_id, repo, number, release_id, title, branch, ignored, created_at) VALUES (?,?,?,?,?,?,?,?)
 			ON CONFLICT(team_id, repo, number) DO UPDATE SET release_id = COALESCE(release_prs.release_id, excluded.release_id), title = excluded.title, branch = excluded.branch`,
 			team.ID, repo, pr.Number, id, pr.Title, pr.Branch, pr.bot, store.Now())
 	}
-	marked := s.markReleased(ctx, team, id, rel.TagName, issues, imported)
+	marked := s.markReleased(ctx, team, id, version, issues, imported)
 	if markTold {
 		for _, iid := range marked {
 			_, _ = s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET told_at = ?, updated_at = ? WHERE issue_id = ? AND told_at IS NULL`, published, store.Now(), iid)
@@ -1148,8 +1155,55 @@ func (s *Server) recordRelease(ctx context.Context, team *store.Team, repo strin
 		note = "no merged pull request of this team's issues in it"
 	}
 	_, _ = s.store.DB.ExecContext(ctx, `UPDATE releases SET note = ? WHERE id = ?`, note, id)
-	s.send(ctx, change{Kind: "issue", TeamIDs: []int64{team.ID}, IDs: marked})
-	return id, true, nil
+	if len(marked) > 0 {
+		s.send(ctx, change{Kind: "issue", TeamIDs: []int64{team.ID}, IDs: marked})
+	}
+}
+
+// readReleasesAgain reads the team's recorded releases whose commits were not
+// all read (before, the reader stopped after 1000 commits) once more, oldest
+// first, and adds the pull requests and issues it missed. Nothing goes to Slack.
+func (s *Server) readReleasesAgain(ctx context.Context, team *store.Team, repo string) error {
+	type rel struct {
+		id                 int64
+		version, published string
+		imported, autoTold bool
+		readAll            bool
+	}
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT id, version, published_at, imported, auto_told, read_all FROM releases WHERE team_id = ? AND repo = ? ORDER BY published_at, id`, team.ID, repo)
+	if err != nil {
+		return err
+	}
+	var list []rel
+	for rows.Next() {
+		var x rel
+		if err := rows.Scan(&x.id, &x.version, &x.published, &x.imported, &x.autoTold, &x.readAll); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, x)
+	}
+	rows.Close()
+	for i, x := range list {
+		if x.readAll {
+			continue
+		}
+		prev := ""
+		if i > 0 {
+			prev = list[i-1].version
+		}
+		issues, prs, err := s.releaseIssues(ctx, team, repo, x.version, prev)
+		if err != nil { // tried again at the next check
+			s.log.Warn("release read again", "team", team.Key, "version", x.version, "err", err)
+			if ctx.Err() != nil {
+				return nil
+			}
+			continue
+		}
+		s.applyRelease(ctx, team, repo, x.id, x.version, x.published, issues, prs, x.imported, x.autoTold, "")
+		_, _ = s.store.DB.ExecContext(ctx, `UPDATE releases SET read_all = 1 WHERE id = ?`, x.id)
+	}
+	return nil
 }
 
 // relPR is a pull request merged in a range of commits (a release, or the
@@ -1195,10 +1249,16 @@ func (s *Server) releaseIssues(ctx context.Context, team *store.Team, repo, tag,
 	return issues, prs, nil
 }
 
-// compareMessages reads the commit messages from base to head (up to 1000 commits).
+// compareMessages reads all the commit messages from base to head (a big
+// release has thousands; at most compareMaxPages pages of 100).
+var compareMaxPages = 200
+
 func compareMessages(ctx context.Context, tok, repo, base, head string) ([]string, error) {
 	var messages []string
-	for page := 1; page <= 10; page++ {
+	for page := 1; ; page++ {
+		if page > compareMaxPages {
+			return nil, fmt.Errorf("comparing %s with %s: more than %d commits", base, head, compareMaxPages*100)
+		}
 		var cmp struct {
 			TotalCommits int `json:"total_commits"`
 			Commits      []struct {
@@ -1373,8 +1433,11 @@ func (s *Server) markReleased(ctx context.Context, team *store.Team, id int64, v
 	who := s.systemActor("git")
 	var marked []int64
 	mark := func(iid int64) bool {
+		// moving on to a newer release drops an automatic "users told" (nobody
+		// ticked it): users were not told about the work in the newer one
 		res, err := s.store.DB.ExecContext(ctx, `INSERT INTO issue_ship (issue_id, release_id, updated_at) VALUES (?,?,?)
-			ON CONFLICT(issue_id) DO UPDATE SET release_id = excluded.release_id, updated_at = excluded.updated_at
+			ON CONFLICT(issue_id) DO UPDATE SET release_id = excluded.release_id, updated_at = excluded.updated_at,
+			  told_at = CASE WHEN issue_ship.told_by IS NULL THEN NULL ELSE issue_ship.told_at END
 			WHERE issue_ship.release_id IS NULL OR (issue_ship.release_id != excluded.release_id
 			  AND (SELECT published_at FROM releases WHERE id = issue_ship.release_id) < (SELECT published_at FROM releases WHERE id = excluded.release_id))`,
 			iid, id, store.Now())
@@ -1704,7 +1767,7 @@ func (s *Server) checkReleases(ctx context.Context, team *store.Team) (int, erro
 				}
 			}
 		}
-		return found, nil
+		return found, s.readReleasesAgain(ctx, team, st.Repo)
 	}()
 	chk := releaseCheck{At: store.Now(), Found: found}
 	if err != nil {
