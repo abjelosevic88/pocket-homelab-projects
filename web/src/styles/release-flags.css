@@ -1,0 +1,109 @@
+/* Feature availability, inside the Releases pane. */
+.flag-bar, .flag-tabs, .flag-tabs button, .flag-table button, .flag-key, .flag-dates {
+  display: flex; align-items: center; gap: 8px;
+}
+.flag-bar { justify-content: space-between; flex-wrap: wrap; margin: 12px 0; }
+.flag-bar .rel-find { width: 235px; }
+.flag-tabs { padding: 3px; gap: 3px; background: var(--surface-2); border-radius: 10px; }
+.flag-tabs button, .flag-table button:not(.btn) {
+  color: inherit; font: inherit; background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer;
+}
+.flag-tabs button {
+  padding: 6px 11px; color: var(--text-2); border-radius: 7px; font-size: 13px; font-weight: 500; gap: 6px;
+}
+.flag-tabs button:hover { background: var(--hover); }
+.flag-tabs button[aria-pressed=true] { background: var(--surface); color: var(--accent-ink); box-shadow: var(--shadow); }
+.flag-tabs span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.flag-tabs [aria-pressed=true] span { color: inherit; font-weight: 650; }
+.flag-caption { margin: 12px 0 16px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.flag-table {
+  width: 100%; border-spacing: 0; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); font-size: 13px; text-align: left; overflow-wrap: anywhere;
+}
+.flag-table th, .flag-table td { padding: 0; }
+.flag-table svg { flex: none; }
+.flag-row th { font-size: 13.5px; font-weight: 550; }
+.flag-row th button { width: 100%; min-height: 44px; line-height: 1.4; }
+.flag-row th button svg { color: var(--muted); }
+.flag-row th button:hover, .flag-row th button[aria-expanded=true] { color: var(--accent-ink); }
+.flag-value { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; white-space: nowrap; }
+.flag-value svg { width: 16px; height: 16px; padding: 2px; stroke-width: 2.5; border-radius: 50%; }
+.flag-value.on { color: var(--green-ink); }
+.flag-value.on svg { background: var(--success-soft); }
+.flag-value.off { color: var(--text-2); }
+.flag-value.off svg { color: var(--text-2); background: var(--surface-3); }
+.flag-value.unset { color: var(--muted); font-weight: 400; }
+.flag-value.unset svg { stroke-dasharray: 6 5; padding: 0; stroke-width: 1.8; }
+.flag-age { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.flag-table .flag-links button:not(.btn), .flag-table a { color: var(--accent-ink); font-weight: 500; gap: 4px; }
+.flag-table a:hover, .flag-table .flag-links button:not(.btn):hover { color: var(--accent-hover); text-decoration: none; }
+.flag-table .flag-more td { padding: 10px 16px 14px; background: var(--surface-2); }
+.flag-key code { font-size: 12px; overflow-wrap: anywhere; }
+.flag-key button { flex: none; }
+.flag-dates { flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.flag-related { display: grid; gap: 6px; margin: 8px 0; }
+.flag-related a span { margin-left: 8px; color: var(--text-2); font-weight: 400; }
+
+/* Stacked by default, including teams with more than four environments. */
+.flag-table, .flag-table tbody, .flag-more, .flag-more td { display: block; }
+.flag-table thead { display: none; }
+.flag-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px 14px; padding: 2px 14px 14px; }
+.flag-row + .flag-row, .flag-more + .flag-row { border-top: 1px solid var(--border); }
+.flag-row th { grid-column: 1 / -1; }
+.flag-row td::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.flag-more:last-child td { border-radius: 0 0 var(--radius) var(--radius); }
+@container changes (min-width: 840px) {
+  .flag-table:not(.many-envs) {
+    display: table; table-layout: fixed;
+    & thead { display: table-header-group; }
+    & tbody { display: table-row-group; }
+    & tr { display: table-row; }
+    & td, & th { display: table-cell; }
+    & .flag-row td::before { display: none; }
+    & thead th {
+      position: sticky; top: 62px; background: var(--surface-2); z-index: 1;
+      height: 42px; font-size: 12.5px; font-weight: 550; color: var(--text-2);
+      box-shadow: 0 1px var(--border); width: clamp(120px, 12cqw, 168px);
+    }
+    & thead th:first-child { border-top-left-radius: var(--radius); width: auto; padding-left: 39px; }
+    & thead th:last-child { border-top-right-radius: var(--radius); }
+    & thead button { gap: 4px; min-height: 36px; }
+    & thead th:not([aria-sort]) button svg { opacity: 0; }
+    & thead th button:is(:hover, :focus-visible) svg { opacity: 1; }
+    & thead button:hover { color: var(--accent-ink); }
+    & th, & .flag-row td { padding: 6px 8px; vertical-align: middle; }
+    & tbody th { padding: 0 8px 0 16px; }
+    & .flag-row th button { padding-block: 10px; min-height: 48px; }
+    & tbody tr + .flag-row > * { border-top: 1px solid var(--border); }
+    & .flag-row:hover { background: var(--hover); }
+    & .flag-more td { padding-left: 39px; }
+    & .flag-row:has([aria-expanded=true]) { background: var(--surface-2); }
+    & button, & a { scroll-margin-top: 112px; }
+  }
+}
+@container changes (max-width: 830px) {
+  .flag-bar .rel-tools { width: 100%; }
+  .flag-bar .rel-find { flex: 1; min-width: 0; }
+}
+@container changes (max-width: 470px) {
+  .flag-tabs { width: 100%; }
+  .flag-tabs button { flex: 1; text-align: center; justify-content: center; flex-wrap: wrap; gap: 2px 5px; padding: 5px 2px; font-size: 12px; }
+  .flag-tabs span { width: 100%; }
+  .flag-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .flag-row .flag-links:has(.muted) { display: none; }
+  .flag-row .flag-age, .flag-row .flag-links { display: flex; align-items: center; font-size: 12px; margin-top: 4px; }
+  .flag-row .flag-age { grid-column: 1; color: var(--muted); }
+  .flag-row .flag-age::before { margin: 0 4px 0 0; }
+  .flag-row .flag-links::before { display: none; }
+  .flag-row .flag-links :is(a, button) { padding-block: 5px; }
+  .flag-row td { min-width: 0; }
+  .flag-row th button { min-height: 44px; padding-block: 8px; }
+}
+
+@container changes (min-width: 344px) and (max-width: 470px) {
+  .flag-table[data-envs="3"] .flag-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    & .flag-env { align-self: end; }
+    & .flag-age { grid-column: 1 / 3; }
+  }
+}
