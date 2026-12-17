@@ -10,7 +10,7 @@ import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { Icon } from '../components/icons'
 import { PersonAvatar, personName } from '../components/issue-bits'
 import { FlagPopover, RequestedPopover } from '../components/issue/ReleaseBox'
-import { Select } from '../components/Select'
+import { Select, type Option } from '../components/Select'
 import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
 import FlagsPanel, { compareFlags } from './ReleaseFlags'
 import '../styles/releases.css'
@@ -22,6 +22,36 @@ type Testing = 'all' | 'none' | 'team' | 'user'
 type View = ListView | 'history' | 'flags'
 
 const firstName = (p: Parameters<typeof personName>[0]) => personName(p).split(' ')[0]
+
+function ReleaseNavigation({ options, current, onChange }: {
+  options: Option<View>[]; current: View; onChange: (view: View) => void
+}) {
+  const [tip, setTip] = useState<View | null>(null)
+  useEffect(() => {
+    if (!tip) return
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') setTip(null) }
+    document.addEventListener('keydown', dismiss)
+    return () => document.removeEventListener('keydown', dismiss)
+  }, [tip])
+
+  return <nav className="rel-nav" aria-label="Release views">
+    {options.map(({ value, icon, label, hint, description }) => (
+      <button key={value} type="button" aria-current={current === value ? 'page' : undefined}
+        className={value === 'history' ? 'rel-nav-history' : undefined}
+        aria-label={label} aria-describedby={`rel-tip-${value}`}
+        onMouseEnter={() => setTip(value)} onMouseLeave={() => setTip(null)}
+        onFocus={() => setTip(value)} onBlur={() => setTip(null)}
+        onClick={() => { setTip(null); onChange(value) }}>
+        {icon}
+        <span className="rel-nav-tip" role="tooltip" id={`rel-tip-${value}`} hidden={tip !== value}>
+          <span aria-hidden="true">{label}</span>
+          {hint != null && <span className="rel-count">{hint}</span>}
+          {description && <span className="rel-nav-note">{description}</span>}
+        </span>
+      </button>
+    ))}
+  </nav>
+}
 
 export default function TeamReleases({ team }: { team: Team }) {
   const app = useApp()
@@ -344,10 +374,11 @@ export default function TeamReleases({ team }: { team: Team }) {
   }))
   const reset = () => { setClient(0); setReq('all'); setOwner(0); setProject(0); setEpic(0); setTesting('all'); setWhen('all'); setQ('') }
   return (
-    <div className="rel-page scroll-area" ref={page}>
-      <div className="rel-content">
+    <div className="rel-layout">
+      <ReleaseNavigation options={options} current={shown} onChange={setView} />
+      <div className="rel-page scroll-area" ref={page}><div className="rel-content">
         <header className="rel-heading">
-          <h2 className="sr-only">{current.label}</h2>
+          <h2 className="rel-title">{current.label}{list && <span className="rel-count">{list.length}</span>}</h2>
           <Select className="rel-view" value={shown} onChange={setView} options={options} label="Release view" width={288}
             renderValue={option => <>{option?.icon}<span>{current.label}</span>{list && <span className="rel-count">{list.length}</span>}</>} />
           {list && (
@@ -472,7 +503,7 @@ export default function TeamReleases({ team }: { team: Team }) {
             {!v.settings.repo ? 'Connect GitHub to track releases' : 'Choose a Slack channel for release messages'}
           </Link>}
         </footer>
-      </div>
+      </div></div>
 
       {confirm && <Confirm title={confirm.title} message={confirm.message} danger={false} confirmLabel={confirm.label}
         onCancel={() => setConfirm(null)} onConfirm={() => { setConfirm(null); confirm.run() }} />}
