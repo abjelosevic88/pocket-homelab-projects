@@ -1,7 +1,8 @@
 // The Roadmap's timeline of epics, grouped under their projects: one bar per
-// epic from its start to its target launch, the build & AI testing part and
-// the user testing week (handover → launch) told apart, the launch and the
-// handover marked. Drag a bar to move it, its ends to change the start or the
+// epic from its start to its target launch: the build & AI testing part (filled
+// as its tickets get done) and the striped user testing week (handover →
+// launch), a diamond at the handover and a flag with the launch date after the
+// bar. Drag a bar to move it, its ends to change the start or the
 // launch; Undo puts it back.
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '../../lib/app-context'
@@ -155,8 +156,8 @@ export function EpicTimeline({ epics, today, selected, onSelect, onSetDates, onS
         {!mobile && <span className="rm-legend">
           <span><i className="sw build" />Build &amp; AI testing</span>
           <span><i className="sw test" />User testing</span>
-          <span><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden><path d="M6 1L11 11H1Z" fill={STAGE_COLOR.handover} /></svg>Handover</span>
-          <span><svg width="10" height="10" viewBox="0 0 12 12" aria-hidden><path d="M6 1L11 11H1Z" fill="var(--rm-launch)" /></svg>Target launch</span>
+          <span><i className="rm-diamond" />Handover</span>
+          <span><Icon name="flag" size={12} className="rm-flag" />Target launch</span>
           <span><i className="sw risk" />At risk</span>
         </span>}
       </div>
@@ -189,9 +190,10 @@ export function EpicTimeline({ epics, today, selected, onSelect, onSetDates, onS
                     const left = X(s.start), width = Math.max(px, (diffDays(s.end, s.start) + 1) * px)
                     const h = handoverOf(s.end, e.test_days)
                     const testW = Math.min(width, Math.max(0, (diffDays(s.end, h) + 1) * px))
+                    const buildW = width - testW
                     const dragging = drag?.id === e.id
-                    const inside = width > e.title.length * 7 + 40
                     const t = total(e)
+                    const inside = buildW > e.title.length * 7 + (t ? 64 : 30)
                     rowIndex++
                     return (
                       <div key={g.key + e.id} className={`rm-row ${rowIndex % 2 ? '' : 'alt'} ${selected === e.id ? 'sel' : ''}`} data-pocket-ask={`issue:${e.id}`}>
@@ -203,20 +205,21 @@ export function EpicTimeline({ epics, today, selected, onSelect, onSetDates, onS
                         <div className="rm-track" style={{ width: W }}>
                           <div className={`rm-bar rm-ebar ${!e.start_date ? 'partial' : ''} ${dragging ? 'dragging' : ''} ${e.can_edit ? 'editable' : ''} ${e.risk ? 'late' : ''} ${selected === e.id ? 'sel' : ''}`}
                             style={{ left, width }} role="button" tabIndex={0} aria-label={`${e.title}: ${shortDate(s.start)} to ${shortDate(s.end)}`}
-                            title={`${e.identifier} ${e.title}\n${shortDate(s.start)} → target launch ${shortDate(s.end)} · handover ${shortDate(h)}\n${e.done}/${t} tickets done · ${STAGE_LABEL[e.stage]}`}
+                            title={`${e.identifier} ${e.title}\nBuild & AI testing: ${shortDate(s.start)} → ${shortDate(h)}\nUser testing: ${shortDate(h)} → ${shortDate(s.end)} (target launch)\n${e.done}/${t} tickets done · ${STAGE_LABEL[e.stage]}`}
                             onPointerDown={down(e, 'move')} onClick={() => { if (!e.can_edit) onSelect(e.id) }} onKeyDown={ev => { if (ev.key === 'Enter') onSelect(e.id) }}>
-                            <span className="rm-seg build" style={{ width: width - testW }} />
-                            <span className="rm-seg test" style={{ width: testW }} />
-                            <span className="rm-prog" style={{ width: `${pct(e.done, t)}%` }} />
-                            {inside && <span className="rm-label ellipsis">{e.title}</span>}
+                            <span className="rm-seg build" style={{ width: buildW }}><span className="rm-fill" style={{ width: `${pct(e.done, t)}%` }} /></span>
+                            <span className={`rm-seg test ${buildW > 0 ? 'cut' : ''}`} style={{ width: testW }}>{testW >= 40 && <span className="rm-seg-tag">Test</span>}</span>
+                            {inside && <span className="rm-label ellipsis" style={{ maxWidth: buildW }}>{e.title}{t > 0 && <span className="rm-count">{e.done}/{t}</span>}</span>}
                             {e.can_edit && <>
                               <span className="rm-handle l" onPointerDown={down(e, 'start')} onClick={ev => ev.stopPropagation()} aria-hidden />
                               <span className="rm-handle r" onPointerDown={down(e, 'end')} onClick={ev => ev.stopPropagation()} aria-hidden />
                             </>}
                           </div>
-                          {!inside && <span className="rm-label out ellipsis" style={{ left: left + width + 12 }}>{e.title}</span>}
-                          <span className="rm-tri" style={{ left: X(h) + px / 2, ['--c' as string]: STAGE_COLOR.handover }} title={`Target handover · ${shortDate(h)}`} />
-                          <span className="rm-tri" style={{ left: X(s.end) + px / 2, ['--c' as string]: 'var(--rm-launch)' }} title={`Target launch · ${shortDate(s.end)}`} />
+                          {buildW > 0 && testW > 0 && <span className="rm-diamond on-bar" style={{ left: left + buildW }} title={`Target handover · ${shortDate(h)}`} />}
+                          <span className="rm-end" style={{ left: left + width + 8 }} title={`Target launch · ${shortDate(s.end)}`}>
+                            <Icon name="flag" size={12} className="rm-flag" /><b>{shortDate(s.end)}</b>
+                            {!inside && <span className="rm-end-title ellipsis">{e.title}</span>}
+                          </span>
                           {dragging && <span className="rm-drag-tip" style={{ left: left + width / 2 }}>{shortDate(s.start)} → launch {shortDate(s.end)} · handover {shortDate(h)}</span>}
                         </div>
                       </div>
@@ -238,20 +241,27 @@ function Undated({ epics, onSelect, onSetDates }: { epics: EpicPlan[]; onSelect:
   if (!epics.length) return null
   return (
     <section className="rm-undated">
-      <h3 className="section-title">No dates <span className="group-count">{epics.length}</span></h3>
-      {epics.map(e => {
-        const p = app.project(e.project_id)
-        return (
-          <div key={e.id} className="rm-undated-row">
-            <button type="button" className="rm-name-btn rm-undated-name" onClick={() => onSelect(e.id)}>
-              <Icon name="epic" size={14} className="epic-mark" />
-              <span className="grow"><span className="ellipsis">{e.title}</span><span className="faint small">{p ? p.name : 'No project'} · {e.identifier}</span></span>
-            </button>
-            <PhaseChip e={e} />
-            {e.can_edit && <button type="button" className="btn sm" onClick={() => onSetDates(e)}><Icon name="calendar" size={14} />Set dates</button>}
-          </div>
-        )
-      })}
+      <div className="rm-undated-head">
+        <h3 className="section-title">Not on the timeline yet <span className="group-count">{epics.length}</span></h3>
+        <span className="muted small">Give an epic a target launch date to put it on the timeline.</span>
+      </div>
+      <div className="rm-undated-list">
+        {epics.map(e => {
+          const p = app.project(e.project_id)
+          return (
+            <div key={e.id} className="rm-undated-row">
+              <button type="button" className="rm-name-btn rm-undated-name" onClick={() => onSelect(e.id)}>
+                <Icon name="epic" size={14} className="epic-mark" />
+                <span className="ellipsis rm-undated-title">{e.title}</span>
+              </button>
+              <span className="rm-undated-meta faint small ellipsis">{p ? p.name : 'No project'} · {e.identifier}</span>
+              <span className="rm-undated-lead"><PersonAvatar person={app.person(e.assignee_id)} size={18} /></span>
+              <span className="rm-undated-phase"><PhaseChip e={e} /></span>
+              <span className="rm-undated-act">{e.can_edit && <button type="button" className="btn sm" onClick={() => onSetDates(e)}><Icon name="calendar" size={14} />Set dates</button>}</span>
+            </div>
+          )
+        })}
+      </div>
     </section>
   )
 }
