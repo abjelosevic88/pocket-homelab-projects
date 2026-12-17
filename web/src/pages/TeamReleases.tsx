@@ -1,35 +1,28 @@
-// A team's Releases tab: one list at a time, picked with the cards on top —
-// Ready to announce (tested by the engineer and, when the team tests with
-// users, by a user tester; live; flag on), Behind a flag (tested and live, but
-// its flag is off in production), To test (a user tester's turn, with the
-// days left), Next release (merged on development), Done, not ready and
-// Already told — then the feature flags and the release history. Released
-// comes from the production release itself; Tested and User tested are ticks;
-// Users told is for the team's announcers only.
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+// Team release lists, announcement tracking and release history.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { emitChange, useApp, useLive } from '../lib/app-context'
 import type { Team } from '../lib/types'
-import { daysSince, flagFromWords, ignoreReleasePR, linkReleasePR, putIssueRelease, relDateTime, relDay, requestedLabel, type FlagsView, type RelPR, type ReleaseInfo, type ReleasesView, type ShipRow, type TestInfo } from '../lib/releases'
+import { daysSince, flagFromWords, flagWord, ignoreReleasePR, linkReleasePR, putIssueRelease, relDateTime, relDay, requestedLabel, type FlagsView, type RelPR, type ReleaseInfo, type ReleasesView, type ShipRow, type TestInfo } from '../lib/releases'
 import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { Icon } from '../components/icons'
 import { PersonAvatar, personName } from '../components/issue-bits'
 import { FlagPopover, RequestedPopover } from '../components/issue/ReleaseBox'
 import { Select } from '../components/Select'
-import { Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Segmented, Spinner, useToast, type Anchor } from '../components/ui'
+import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Segmented, Spinner, useToast, type Anchor } from '../components/ui'
 import '../styles/releases.css'
 
 type When = 'all' | 'told' | '7' | '30'
-type View = 'ready' | 'flag' | 'test' | 'next' | 'waiting' | 'told'
+type ListView = 'ready' | 'flag' | 'test' | 'next' | 'waiting' | 'told'
 type Group = 'none' | 'project' | 'epic'
-const VIEWS: View[] = ['ready', 'flag', 'test', 'next', 'waiting', 'told']
+type View = ListView | 'history' | 'flags'
 
 const firstName = (p: Parameters<typeof personName>[0]) => personName(p).split(' ')[0]
 
 export default function TeamReleases({ team }: { team: Team }) {
   const app = useApp()
-  const navigate = useNavigate()
+  const page = useRef<HTMLDivElement>(null)
   const { toast } = useToast()
   const [search, setSearch] = useSearchParams()
   const [v, setV] = useState<ReleasesView | null>(null)
@@ -48,11 +41,17 @@ export default function TeamReleases({ team }: { team: Team }) {
   const [open, setOpen] = useState<number>(0)
   const [showUnlinked, setShowUnlinked] = useState(false)
   const [linkPR, setLinkPR] = useState<ShipRow | null>(null)
-  const asked = search.get('view') as View | null
-  const [view, setViewState] = useState<View>(asked && VIEWS.includes(asked) ? asked : 'ready')
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [details, setDetails] = useState(0)
+  const [confirm, setConfirm] = useState<{ title: string; message: string; label: string; run: () => void } | null>(null)
+  const asked = search.get('view')
   const setView = (x: View) => {
-    setViewState(x)
-    const n = new URLSearchParams(search); if (x === 'ready') n.delete('view'); else n.set('view', x); setSearch(n, { replace: true })
+    setDetails(0)
+    page.current?.scrollTo(0, 0)
+    const n = new URLSearchParams(search)
+    if (x === 'ready') n.delete('view')
+    else n.set('view', x)
+    setSearch(n, { replace: true })
   }
   const load = useCallback(() => {
     api.get<ReleasesView>(`${V1}/teams/${team.key}/releases`).then(r => { setV(r); setErr('') }).catch(e => setErr(errMsg(e)))
@@ -78,30 +77,27 @@ export default function TeamReleases({ team }: { team: Team }) {
       if (since && at < since) return false
     }
     const s = q.trim().toLowerCase()
-    if (s && ![x.identifier, x.title, x.client_name, x.requested_user, x.project_name, x.version, x.epic_title, x.epic_identifier, x.flag].some(f => f?.toLowerCase().includes(s))) return false
+    if (s && ![x.identifier, x.title, x.client_name, x.requested_user, x.assignee_id ? personName(app.person(x.assignee_id)) : '', x.project_name, x.version, x.epic_title, x.epic_identifier, x.flag].some(f => f?.toLowerCase().includes(s))) return false
     return true
-  }, [client, req, owner, project, epic, when, lastTold, q])
+  }, [client, req, owner, project, epic, when, lastTold, q, app])
 
-  if (err) return <div className="rel-page"><div className="callout danger"><Icon name="alert" size={15} /><span>{/404|not found/i.test(err) ? 'This workspace has no Releases yet: it needs Pocket Projects 0.65 or newer.' : err}</span></div></div>
+  if (err) return <div className="rel-page"><div className="callout danger" role="alert"><Icon name="alert" size={15} /><span>{/404|not found/i.test(err) ? 'This workspace has no Releases yet: it needs Pocket Projects 0.65 or newer.' : err}</span><button type="button" className="btn sm" onClick={load}>Retry</button></div></div>
   if (!v) return <Loading />
 
   const userTesting = (v.settings.testers || []).length > 0
   const flagsOn = !!v.flags
   const tests: Record<string, TestInfo> = v.tests || {}
-  const lists: Record<View, ShipRow[]> = { ready: v.ready, flag: v.flag_off || [], test: v.to_test || [], next: v.next || [], waiting: v.waiting, told: v.told }
+  const lists: Record<ListView, ShipRow[]> = { ready: v.ready, flag: v.flag_off || [], test: v.to_test || [], next: v.next || [], waiting: v.waiting, told: v.told }
   const pending = v.pending
   const last = v.releases[0]
   const all = [...v.ready, ...(v.next || []), ...v.waiting, ...v.told, ...(v.flag_off || []), ...(v.to_test || [])]
   const byId = new Map(all.map(x => [x.id, x]))
-  const filtered = !!(client || req !== 'all' || owner || project || epic || when !== 'all' || q.trim())
-  const setupMissing = !v.settings.repo || !v.settings.slack_channel_id
+  const filterCount = [client, req !== 'all', owner, project, epic, when !== 'all'].filter(Boolean).length
+  const filtered = filterCount > 0 || !!q.trim()
   const testsDone = (x: ShipRow) => !!x.tested_at && (!userTesting || !!x.user_tested_at)
-  const shown = view === 'flag' && !flagsOn ? 'ready' : view === 'test' && !userTesting ? 'ready' : view === 'next' && !pending ? 'ready' : view
-  const rows = lists[shown].filter(match)
   const soon = (v.to_test || []).filter(x => tests[x.id]?.soon || tests[x.id]?.late).length
   const projects = [...new Map(all.filter(x => x.project_id).map(x => [x.project_id!, x.project_name])).entries()].sort((a, b) => a[1].localeCompare(b[1]))
   const nextTesting = (v.next || []).filter(x => tests[x.id])
-  const testingEpics = [...new Set(nextTesting.map(x => x.epic_title).filter(Boolean))]
 
   const tick = async (x: ShipRow, body: { tested?: boolean; told?: boolean; no_release?: boolean; user_tested?: boolean }, ok: string) => {
     setBusy(x.id)
@@ -116,7 +112,7 @@ export default function TeamReleases({ team }: { team: Team }) {
     setBusy(-r.id)
     try {
       const res = await api.post<{ told: number; untested: number }>(`${V1}/teams/${team.key}/releases/${r.id}/told`)
-      toast(`${res.told} issue${res.told === 1 ? '' : 's'} of ${r.version} marked as told${res.untested ? ` · ${res.untested} not tested yet, left open` : ''}`)
+      toast(`${res.told} issue${res.told === 1 ? '' : 's'} in ${r.version} marked as announced${res.untested ? ` · ${res.untested} not tested yet, left open` : ''}`)
       load()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(0) }
   }
@@ -131,25 +127,33 @@ export default function TeamReleases({ team }: { team: Team }) {
     catch (e) { toast(errMsg(e), 'err') } finally { setBusy(0) }
   }
 
-  const testedCell = (x: ShipRow) => x.tested_at
-    ? <span className="rel-ok" title={x.tested_from ? 'All its sub-issues are tested' : undefined}><Icon name="check" size={12} /><span className="ellipsis">{x.tested_from ? 'Sub-issues' : firstName(app.person(x.tested_by))} · {relDay(x.tested_at)}</span></span>
-    : v.can_test && !x.sub_total
-      ? <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={e => { e.stopPropagation(); tick(x, { tested: true }, `${x.identifier} marked as tested`) }}>{busy === x.id ? <Spinner size={11} /> : <Icon name="check" size={12} />}Mark tested</button>
-      : <span className="rel-wait">{x.sub_total ? `${x.sub_tested}/${x.sub_total} sub-issues` : 'Waiting'}</span>
-  const userCell = (x: ShipRow) => {
-    if (x.user_tested_at) return <span className="rel-ok" title={x.user_tested_from ? 'All its sub-issues are tested by users' : undefined}><Icon name="check" size={12} /><span className="ellipsis">{x.user_tested_from ? 'Sub-issues' : firstName(app.person(x.user_tested_by || null))} · {relDay(x.user_tested_at)}</span></span>
+  const testAction = (x: ShipRow) => {
+    if (x.sub_total) return null
+    const user = !!x.tested_at
+    if (user ? !tests[x.id] || !v.can_user_test : !v.can_test) return null
+    const label = user ? 'Mark user test done' : userTesting ? 'Mark team test done' : 'Mark as tested'
+    return <button type="button" className="btn" disabled={busy === x.id} aria-label={`${label} for ${x.identifier}`}
+      onClick={() => tick(x, user ? { user_tested: true } : { tested: true }, `${x.identifier} marked as tested${user ? ' by users' : ''}`)}>
+      {busy === x.id ? <Spinner size={13} /> : <Icon name="check" size={14} />}{label}
+    </button>
+  }
+  const testDetails = (x: ShipRow, user = false) => {
+    const at = user ? x.user_tested_at : x.tested_at
+    const from = user ? x.user_tested_from : x.tested_from
+    const tester = app.person((user ? x.user_tested_by : x.tested_by) ?? null)
+    if (at) return <span className="rel-ok"><Icon name="check" size={13} />
+      {from ? 'All sub-issues' : tester ? firstName(tester) : 'Tested'} · {relDay(at)}</span>
+    if (x.sub_total) return `${user ? x.sub_user_tested || 0 : x.sub_tested} of ${x.sub_total} sub-issues tested`
+    if (!user) return 'Needs testing'
+    if (!x.tested_at) return 'After the team test'
     const t = tests[x.id]
-    if (!x.tested_at || !t) return x.sub_total ? <span className="faint">{x.sub_user_tested || 0}/{x.sub_total} sub-issues</span> : <span className="faint" title="After the engineer’s test">—</span>
-    const day = <span className={`rel-day ${t.late ? 'late' : t.soon ? 'soon' : ''}`} title={`Engineer tested ${relDay(t.since)}: users test it by ${relDay(t.due_by)}`}>{t.late ? `${t.day - t.days} day${t.day - t.days === 1 ? '' : 's'} late` : `Day ${t.day} of ${t.days}`}</span>
-    if (v.can_user_test && !x.sub_total) return <span className="rel-user-cell">
-      <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={e => { e.stopPropagation(); tick(x, { user_tested: true }, `${x.identifier} marked as tested by users`) }}>{busy === x.id ? <Spinner size={11} /> : <Icon name="check" size={12} />}Tested</button>{day}</span>
-    return day
+    return t ? `${t.late ? 'Overdue since' : 'Due'} ${relDay(t.due_by)} · Day ${t.day} of ${t.days}` : 'Pending'
   }
   const flagCell = (x: ShipRow) => {
     const can = v.can_test
     const open = (e: React.MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); if (can) setFlagEdit({ row: x, at: rectOf(e.currentTarget) }) }
     if (!x.flag) return <button type="button" className={`rel-val ${x.flag_from === 'none' ? '' : 'is-empty'}`} disabled={!can} onClick={open} title={x.flag_from === 'none' ? 'Set by hand: it sits behind no flag' : 'No flag found for it'}>
-      <span className="ellipsis">{x.flag_from === 'none' ? 'No flag' : can ? 'Set…' : '—'}</span></button>
+      <span className="ellipsis">{x.flag_from === 'none' ? 'No flag' : can ? 'Add flag' : 'None found'}</span></button>
     const st = x.flag_state
     const envs = st ? Object.entries(st.envs).map(([e, val]) => `${e}: ${val}`).join(' · ') : ''
     return <button type="button" className="rel-val rel-flag-val" disabled={!can} onClick={open} title={`${x.flag} — ${flagFromWords(x.flag_from)}${envs ? `\n${envs}` : ''}`}>
@@ -158,10 +162,10 @@ export default function TeamReleases({ team }: { team: Team }) {
   }
   const noRelease = (x: ShipRow) => tick(x, { no_release: true }, `${x.identifier} needs no release`)
   const releasedCell = (x: ShipRow) => {
-    if (x.next && x.more_since) return <span className="rel-next" title={`Live in ${x.more_since} already; more of it was merged on ${pending?.branch || 'development'} since and goes out with the next push`}><Icon name="git-branch" size={12} /><span className="ellipsis">Next push · rest live in {x.more_since}</span></span>
-    if (x.release_id) return <span className="rel-ok" title={x.released_from ? 'All its sub-issues are live' : undefined}><Icon name="check" size={12} /><span className="ellipsis">{x.version} · {relDay(x.released_at)}</span><span className="rel-auto">auto</span></span>
-    if (x.next) return <span className="rel-next" title={`Merged on ${pending?.branch || 'development'}: goes out with the next push`}><Icon name="git-branch" size={12} />Next push</span>
-    const lost = !pending ? 'Next push' : x.prs ? 'Not found on the way' : 'No PR linked'
+    if (x.next && x.more_since) return <span className="rel-next" title={`Live in ${x.more_since} already; more of it was merged on ${pending?.branch || 'development'} since and goes out with the next push`}><Icon name="git-branch" size={12} /><span className="ellipsis">Update to {x.more_since}</span></span>
+    if (x.release_id) return <span className="rel-ok" title={x.released_from ? 'All its sub-issues are live' : undefined}><Icon name="check" size={12} /><span className="ellipsis">{x.version} · {relDay(x.released_at)}</span></span>
+    if (x.next) return <span className="rel-next" title={`Merged on ${pending?.branch || 'development'}: goes out with the next push`}><Icon name="git-branch" size={12} />Next release</span>
+    const lost = !pending ? 'Not yet released' : x.prs ? 'Not in the next release' : 'No code linked'
     const why = x.prs ? `Its pull request is not among those merged on ${pending?.branch || 'development'} since ${pending?.base || 'the last release'}` : 'No pull request is linked to it, so no release can carry it'
     return <span className="rel-lost" onClick={e => e.stopPropagation()}>
       <span className={pending ? 'rel-wait' : 'muted'} title={pending ? why : undefined}>{x.sub_total && x.sub_released ? `${x.sub_released}/${x.sub_total} live` : lost}</span>
@@ -171,44 +175,87 @@ export default function TeamReleases({ team }: { team: Team }) {
       ]}><Icon name="more" size={14} /></MenuButton>}
     </span>
   }
-  const toldCell = (x: ShipRow) => {
-    if (x.told_at) return <span className="rel-ok" title={x.told_by ? `Told by ${personName(app.person(x.told_by))}` : 'Told before tracking started'}><Icon name="check" size={12} />{relDay(x.told_at)}</span>
-    const ok = testsDone(x) && !!x.release_id
-    if (!ok) return <span className="faint">—</span>
-    return <input type="checkbox" checked={false} disabled={!v.can_tell || busy === x.id} aria-label={`Users told about ${x.identifier}`}
-      title={!v.can_tell ? 'Only the team’s announcers tick this' : x.flag_state?.prod === 'off' ? `Its flag ${x.flag} is off in production: users can’t see it yet` : 'Tick once users know'}
-      onClick={e => e.stopPropagation()} onChange={() => tick(x, { told: true }, `${x.identifier} marked as told`)} />
+  const recordAnnouncement = (x: ShipRow) => {
+    const run = () => tick(x, { told: true }, `${x.identifier} marked as announced`)
+    if (x.flag && x.flag_state?.prod !== 'on') {
+      setConfirm({
+        title: `Mark ${x.identifier} as announced?`, label: 'Mark as announced', run,
+        message: 'Some users may not have access. Only mark this change if you’ve already told the intended audience. This won’t send a message.',
+      })
+    } else run()
   }
-  const cols: { label: string; width: string; cell: (x: ShipRow) => React.ReactNode; cls?: string }[] = [
-    { label: userTesting ? 'Engineer tested' : 'Tested', width: 'minmax(118px, 1fr)', cell: testedCell },
-    ...(userTesting ? [{ label: 'User tested', width: 'minmax(132px, 1fr)', cell: userCell }] : []),
-    ...(flagsOn ? [{ label: 'Feature flag', width: 'minmax(130px, 1.1fr)', cell: flagCell }] : []),
-    { label: 'Released to prod', width: 'minmax(130px, 1.1fr)', cell: releasedCell },
-    { label: 'Users told', width: '84px', cell: toldCell, cls: 'rel-told' },
-  ]
-  const grid = `76px minmax(170px, 2.2fr) minmax(100px, 1fr) 44px ${cols.map(c => c.width).join(' ')}`
+  const announce = (x: ShipRow) => (
+    <button type="button" className="btn rel-announce" disabled={busy === x.id}
+      aria-label={`Mark as announced for ${x.identifier}`}
+      onClick={() => recordAnnouncement(x)}>
+      <Icon name="check" size={15} />Mark as announced
+    </button>
+  )
+  const status = (x: ShipRow) => {
+    const t = tests[x.id]
+    if (shown === 'told') return <span className="rel-ok"><Icon name="check-circle" size={15} />Announced {relDay(x.told_at)}</span>
+    if (shown === 'test' && t) return <span className={t.late ? 'danger-text' : t.soon ? 'rel-wait' : ''}>
+      {t.late ? 'Overdue' : 'Due'} {relDay(t.due_by)} · Day {t.day} of {t.days}
+    </span>
+    if (shown === 'next' || shown === 'waiting') return <>
+      {!testsDone(x) && <span className="rel-wait">{x.tested_at ? 'Needs a user test' : 'Needs testing'}</span>}
+      {shown === 'waiting' && !x.release_id && <span>{x.sub_total && x.sub_released ? `${x.sub_released} of ${x.sub_total} parts released` : 'No release found'}</span>}
+      {shown === 'next' && testsDone(x) && <span className="rel-ok"><Icon name="check" size={14} />Testing complete</span>}
+      {x.next && x.more_since && <span className="muted">Update to {x.more_since}</span>}
+    </>
+    if (x.flag_state?.prod === 'off') return <span>Hidden from users</span>
+    if (x.flag_state?.prod === 'partial') return <span className="rel-wait">Available to some users</span>
+    if (x.flag && x.flag_state?.prod !== 'on') return <span className="rel-wait">Check availability</span>
+    return <span className="rel-ok"><Icon name="check-circle" size={15} />Released {relDay(x.released_at)}</span>
+  }
+  const historyStatus = (x: ShipRow) => {
+    if (x.told_at) return <span className="rel-ok xsmall"><Icon name="check" size={12} />Announced</span>
+    if (!testsDone(x)) return <span className="rel-wait xsmall">{x.tested_at ? 'Needs user test' : 'Needs testing'}</span>
+    if (x.flag_state?.prod === 'off') return <span className="rel-wait xsmall">Hidden</span>
+    if (x.flag && x.flag_state?.prod !== 'on') return <span className="rel-wait xsmall">Check access</span>
+    return <span className="rel-ready xsmall">Ready</span>
+  }
   const rowOf = (x: ShipRow) => {
-    const who = requestedLabel(x)
     const p = app.person(x.assignee_id)
-    const notTested = shown === 'next' && !testsDone(x)
+    const expanded = details === x.id
+    const action = shown === 'ready' && v.can_tell ? announce(x) : testAction(x)
     return (
-      <div key={x.id} className={`rel-tr ${notTested ? 'rel-untested' : ''}`} role="row" data-pocket-ask onClick={() => navigate(`/issue/${x.identifier}`)}>
-        <span className="rel-id">{x.identifier}</span>
-        <span className="rel-title"><span className="ellipsis-2">{x.title}</span>
-          {(x.project_name || x.epic_title || (x.next && x.state_type !== 'completed')) && <span className="rel-where xsmall">
-            {x.next && x.state_type !== 'completed' && <span className="rel-state" title="Merged, though the issue isn't Done yet">{x.state_name || 'Not done'}</span>}
-            {x.project_name && group !== 'project' && <span className="rel-chip" title="Project"><Icon name="target" size={11} /><span className="ellipsis">{x.project_name}</span></span>}
-            {x.epic_title && group !== 'epic' && <span className="rel-chip epic" title={`Epic ${x.epic_identifier}`}><Icon name="epic" size={11} /><span className="ellipsis">{x.epic_title}</span></span>}
-          </span>}</span>
-        <span className="rel-req">
-          <button type="button" className={`rel-val ${who ? '' : 'is-empty'}`} disabled={!v.can_test} onClick={e => { e.stopPropagation(); setEdit({ row: x, at: rectOf(e.currentTarget) }) }}>
-            {x.requested && <span className={`rel-kind ${x.requested}`}>{x.requested === 'client' ? 'Client' : 'Internal'}</span>}
-            <span className="ellipsis-2">{x.requested === 'client' ? [x.client_name, x.requested_user].filter(Boolean).join(' ') : x.requested === 'internal' ? x.requested_user : 'Set…'}</span>
+      <article key={x.id} className="rel-change" data-pocket-ask>
+        <div className="rel-summary">
+          <div className="rel-subject">
+            <Link to={`/issue/${x.identifier}`}>{x.title}</Link>
+            <div className="rel-where">
+              <span>{x.identifier}</span>
+              {x.next && x.state_type !== 'completed' && <span className="rel-state">{x.state_name || 'In progress'}</span>}
+              {x.project_name && group !== 'project' && <span className="rel-chip"><Icon name="target" size={12} />{x.project_name}</span>}
+              {x.epic_title && group !== 'epic' && <span className="rel-chip" title={x.epic_identifier}><Icon name="epic" size={12} />{x.epic_title}</span>}
+            </div>
+          </div>
+          <div className="rel-status">{status(x)}</div>
+          {action && <div className="rel-action">{action}</div>}
+          <button type="button" className="btn ghost icon-only rel-expand" aria-expanded={expanded}
+            aria-label={`Details for ${x.identifier}`} title="Change details" onClick={() => setDetails(expanded ? 0 : x.id)}>
+            <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={17} />
           </button>
-        </span>
-        <span className="rel-owner">{p ? <PersonAvatar person={p} size={22} title={personName(p)} /> : <span className="faint">—</span>}</span>
-        {cols.map(c => <span key={c.label} data-label={c.label} className={c.cls}>{c.cell(x)}</span>)}
-      </div>
+        </div>
+        {expanded && <dl className="rel-details">
+          <div><dt>Owner</dt><dd>{p && <PersonAvatar person={p} size={19} />}{personName(p)}</dd></div>
+          <div><dt>Requested by</dt><dd>
+            <button type="button" className="rel-val" disabled={!v.can_test} onClick={e => setEdit({ row: x, at: rectOf(e.currentTarget) })}>
+              {requestedLabel(x) || (v.can_test ? 'Add requester' : 'Unknown')}{v.can_test && <Icon name="edit" size={12} />}
+            </button>
+          </dd></div>
+          <div><dt>{userTesting ? 'Team test' : 'Testing'}</dt><dd>{testDetails(x)}</dd></div>
+          {userTesting && <div><dt>User test</dt><dd>{testDetails(x, true)}</dd></div>}
+          <div><dt>Release</dt><dd>{releasedCell(x)}</dd></div>
+          {flagsOn && <div><dt>Feature flag</dt><dd>{flagCell(x)}</dd>
+            {x.flag_state && Object.entries(x.flag_state.envs).map(([name, value]) => <dd key={name}>{name} · {flagWord(value)}</dd>)}
+          </div>}
+          {x.told_at && <div><dt>Announced</dt><dd>{x.told_by ? personName(app.person(x.told_by)) : 'Before tracking began'} · {relDay(x.told_at)}</dd></div>}
+          {!x.told_at && testsDone(x) && x.release_id && shown !== 'ready' && v.can_tell &&
+            <div><dt>Already shared with users?</dt><dd>{announce(x)}</dd></div>}
+        </dl>}
+      </article>
     )
   }
   const groups = (list: ShipRow[]): { key: string; label: React.ReactNode; rows: ShipRow[] }[] => {
@@ -223,129 +270,194 @@ export default function TeamReleases({ team }: { team: Team }) {
     }
     return [...m.values()].sort((a, b) => a.sort.localeCompare(b.sort))
   }
-  const table = (list: ShipRow[]) => (
-    <div className="rel-table" role="table" style={{ ['--rel-cols' as string]: grid }}>
-      <div className="rel-tr rel-th" role="row">
-        <span>ID</span><span>Issue</span><span>Requested by</span><span>Owner</span>{cols.map(c => <span key={c.label}>{c.label}</span>)}
-      </div>
-      {groups(list).map(g => <div key={g.key} role="rowgroup">
-        {g.label && <div className="rel-group" role="row">{g.label}<span className="muted">{g.rows.length}</span></div>}
-        {g.rows.map(rowOf)}
-      </div>)}
-    </div>
-  )
   const people = app.people.filter(pp => team.members?.some(m => m.id === pp.id))
-  const empty: Record<View, string> = {
-    ready: 'Nothing to announce: everything tested and live has been told.',
-    flag: 'Nothing tested and live waits behind a flag that is off.',
-    test: 'Nothing waits for a user test.',
-    next: pending ? (pending.error || `No issue is merged on ${pending.branch} since ${pending.base}.`) : '',
-    waiting: 'Nothing waits.',
-    told: 'Nothing told yet.',
+  const views: { value: View; label: string; icon: string; hint?: string }[] = [
+    { value: 'ready', label: 'Ready to announce', icon: 'bell' },
+    { value: 'test', label: 'User testing', icon: 'users', hint: soon ? `${soon} due soon or overdue` : '' },
+    { value: 'next', label: 'Next release', icon: 'package', hint: pending?.error ? 'Couldn’t check for updates' : v.next_untested ? `${v.next_untested} ${v.next_untested === 1 ? 'needs' : 'need'} testing` : '' },
+    { value: 'flag', label: 'Hidden from users', icon: 'eye-off' },
+    { value: 'waiting', label: 'Needs attention', icon: 'clock' },
+    { value: 'told', label: 'Announced', icon: 'check-circle' },
+    { value: 'history', label: 'Release history', icon: 'logbook' },
+    { value: 'flags', label: 'Feature flags', icon: 'flag', hint: v.flags?.envs.some(e => e.error) ? 'Couldn’t check availability' : '' },
+  ]
+  const available = views.filter(({ value }) => {
+    if (value === 'flag' || value === 'flags') return flagsOn
+    if (value === 'test') return userTesting
+    if (value === 'next') return !!pending
+    return true
+  })
+  const current = available.find(o => o.value === asked) || available[0]
+  const shown = current.value
+  const list = shown === 'history' || shown === 'flags' ? null : lists[shown]
+  const rows = list?.filter(match) || []
+  const empty: Record<ListView, string> = {
+    ready: 'No changes are ready to announce right now.',
+    flag: 'No tested changes are hidden from users.',
+    test: 'No changes are waiting for user testing.',
+    next: 'No changes are scheduled for the next release yet.',
+    waiting: 'No changes need attention right now.',
+    told: 'Changes will appear here when someone marks them as announced.',
   }
-  const sub: Record<View, React.ReactNode> = {
-    ready: <>Tested{userTesting ? ' by the engineer and users' : ''}, live{flagsOn ? ', flag on' : ''}; users not told yet</>,
-    flag: <>Tested and live, but its feature flag is off in production: users can’t see it yet. Turn the flags on in a planned release.</>,
-    test: <>Tested by the engineer; a user tester’s turn ({v.settings.test_days || 7} days), the longest waiting first</>,
-    next: pending ? <>Merged on {pending.branch} since {pending.base}, goes live with the next push{v.next_untested ? <> · <b className="rel-wait">{v.next_untested} not tested</b> (highlighted)</> : null}</> : null,
-    waiting: <>Live but not tested, or done but not on its way to production</>,
-    told: <>Users were told</>,
+  const guidance: Record<ListView, string> = {
+    ready: v.can_tell
+      ? 'Mark each change after you tell users about it. This records the announcement without sending a message.'
+      : 'These changes have been tested and released. A team announcer can mark them as announced.',
+    flag: 'These changes passed testing, but users can’t see them yet. Ask the team to turn them on before announcing them.',
+    test: `The team has tested these changes. User testers have ${v.settings.test_days || 7} ${v.settings.test_days === 1 ? 'day' : 'days'} to try each one.`,
+    next: v.next_untested
+      ? `${v.next_untested} of ${lists.next.length} ${lists.next.length === 1 ? 'change' : 'changes'} still ${v.next_untested === 1 ? 'needs' : 'need'} testing before the next release.`
+      : 'These changes are planned for the next release.',
+    waiting: 'These changes still need testing or a release. Open the details to see what’s missing.',
+    told: 'These changes have been marked as announced.' + (v.told.length >= 300 ? ' Showing the latest 300.' : ''),
   }
-  const card = (k: View, label: string, n: number, note: React.ReactNode, cls = '') => (
-    <button type="button" className={`rel-card ${shown === k ? 'on' : ''} ${cls}`} onClick={() => setView(k)} aria-pressed={shown === k}>
-      <div className="rel-card-lbl">{label}</div><div className="rel-card-num">{n}</div><div className="muted xsmall">{note}</div>
-    </button>
-  )
-
+  const options = available.map(o => ({
+    ...o, icon: <Icon name={o.icon} size={16} />, description: o.hint,
+    hint: o.value === 'history' || o.value === 'flags' ? undefined : lists[o.value].length,
+  }))
+  const reset = () => { setClient(0); setReq('all'); setOwner(0); setProject(0); setEpic(0); setWhen('all'); setQ('') }
+  const settings = <Link className="rel-settings" to={`/team/${team.key}/settings/releases`}><Icon name="settings" size={15} />Release settings</Link>
   return (
-    <div className="rel-page scroll-area">
-      {setupMissing && v.can_admin && <div className="callout"><Icon name="info" size={15} /><span>
-        {!v.settings.repo ? 'Choose the repository whose releases go to production' : 'Choose the Slack channel for release messages'} in <Link to={`/team/${team.key}/settings/releases`}>Team settings → Releases</Link>.
-      </span></div>}
-      {nextTesting.length > 0 && <div className="callout warn rel-testing"><Icon name="alert-triangle" size={15} /><span>
-        <b>User testing running – check before pushing.</b> {nextTesting.length} issue{nextTesting.length === 1 ? '' : 's'} in the next push wait{nextTesting.length === 1 ? 's' : ''} for a user test{testingEpics.length ? <> ({testingEpics.join(', ')})</> : null}: a push now takes {nextTesting.length === 1 ? 'it' : 'them'} to production untested.
-        {' '}<button type="button" className="link-btn" onClick={() => setView('test')}>See what is being tested</button>
-      </span></div>}
-      <div className="rel-cards">
-        {card('ready', 'Ready to announce', v.ready.length, userTesting || flagsOn ? 'Both tests, live, users can see it' : 'Tested + live, users not told yet', 'ready')}
-        {flagsOn && card('flag', 'Behind a flag', (v.flag_off || []).length, 'Tested + live, flag off in prod', 'flag')}
-        {userTesting && card('test', 'To test', (v.to_test || []).length, soon ? <span className="rel-wait">{soon} by tomorrow</span> : 'Waiting for a user test', 'test')}
-        {pending && card('next', 'Next release', (v.next || []).length, pending.error ? <span className="danger-text">{pending.error}</span> : v.next_untested ? <span className="rel-wait">{v.next_untested} not tested</span> : `On ${pending.branch}, not live yet`, 'next')}
-        {card('waiting', 'Done, not ready', v.waiting.length, 'Not tested or not on its way', 'waiting')}
-        {card('told', 'Already told', v.told.length, lastTold ? `Last ${relDay(lastTold)}` : 'Nothing told yet', 'told')}
-        <div className="rel-card rel-card-info"><div className="rel-card-lbl">Last push to production</div><div className="rel-card-num">{last ? last.version : '—'}</div>
-          <div className="muted xsmall">{last ? <>{relDateTime(last.published_at)}{last.slack_posted_at && v.slack_channel ? <> · posted in {v.slack_channel}</> : last.slack_error ? <span className="danger-text"> · Slack: {last.slack_error}</span> : null}</> : 'No release seen yet'}</div></div>
-      </div>
-
-      <div className="rel-filters">
-        <Select size="sm" className="inline" value={project} onChange={setProject} label="Project" searchable
-          options={[{ value: 0, label: 'Project: all' }, ...projects.map(([id, name]) => ({ value: id, label: name })), { value: -1, label: 'No project' }]} />
-        <Select size="sm" className="inline" value={epic} onChange={setEpic} label="Epic" searchable
-          options={[{ value: 0, label: 'Epic: all' }, ...(v.epics || []).map(e => ({ value: e.id, label: `${e.identifier} ${e.title}` })), { value: -1, label: 'No epic' }]} />
-        <Select size="sm" className="inline" value={client} onChange={setClient} label="Client" searchable
-          options={[{ value: 0, label: 'Client: all' }, ...v.clients.map(c => ({ value: c.id, label: c.name }))]} />
-        <Select size="sm" className="inline" value={req} onChange={setReq} label="Requested by"
-          options={[{ value: 'all', label: 'Requested by: all' }, { value: 'client', label: 'Clients' }, { value: 'internal', label: 'Internal' }, { value: 'none', label: 'Not set' }]} />
-        <Select size="sm" className="inline" value={owner} onChange={setOwner} label="Owner" searchable
-          options={[{ value: 0, label: 'Owner: all' }, ...people.map(pp => ({ value: pp.id, label: personName(pp) }))]} />
-        <Select size="sm" className="inline" value={when} onChange={setWhen} label="Date"
-          options={[{ value: 'all', label: 'Any date' }, ...(lastTold ? [{ value: 'told' as When, label: `Since users were last told: ${relDay(lastTold)}` }] : []), { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }]} />
-        {filtered && <button type="button" className="btn ghost sm" onClick={() => { setClient(0); setReq('all'); setOwner(0); setProject(0); setEpic(0); setWhen('all'); setQ('') }}>Clear</button>}
-        <span className="spacer" />
-        <Select size="sm" className="inline" value={group} onChange={setGroup} label="Group"
-          options={[{ value: 'none', label: 'No grouping' }, { value: 'project', label: 'Group by project' }, { value: 'epic', label: 'Group by epic' }]} />
-        <input className="rel-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search by ID, title, user or flag…" aria-label="Search" />
-      </div>
-
-      <div className="muted small rel-view-sub">{sub[shown]}<span className="muted"> · {rows.length}{filtered ? ` of ${lists[shown].length}` : ''}</span></div>
-      {rows.length ? table(rows) : <div className="rel-empty muted small">{filtered ? 'Nothing matches the filters.' : empty[shown]}</div>}
-
-      {shown === 'next' && pending && pending.unlinked.length > 0 && <>
-        <button type="button" className="rel-sub-toggle" onClick={() => setShowUnlinked(o => !o)} aria-expanded={showUnlinked}>
-          <Icon name={showUnlinked ? 'chevron-down' : 'chevron-right'} size={12} />{pending.unlinked.length} merged pull request{pending.unlinked.length === 1 ? '' : 's'} without an issue
-          <span className="muted"> · link the ones users should hear about, ignore the rest</span></button>
-        {showUnlinked && <UnlinkedPRs team={team} repo={pending.repo} prs={pending.unlinked} canEdit={v.can_test} onChanged={load} />}
-      </>}
-
-      {v.flags && <FlagsPanel team={team} flags={v.flags} byId={byId} canRead={v.can_test} onRead={load} />}
-
-      <h3 className="rel-h">Release history<span className="spacer" />
-        {v.can_test && v.settings.repo && <button type="button" className="btn ghost sm rel-btn" disabled={busy === -1} onClick={check} title={`Ask GitHub for new releases of ${v.settings.repo} now (it is also asked every few minutes)`}>{busy === -1 ? <Spinner size={11} /> : <Icon name="refresh" size={12} />}Check GitHub now</button>}
-      </h3>
-      {!v.releases.length ? <Empty title="No releases yet" icon="package">The next release published on GitHub for {v.settings.repo || 'the production repository'} shows up here with the issues it carried.{v.can_admin && <> Past releases can be read in <Link to={`/team/${team.key}/settings/releases`}>Team settings → Releases</Link>.</>}</Empty> : (
-        <div className="rel-table rel-hist" role="table">
-          <div className="rel-tr rel-th" role="row"><span>Version</span><span>Pushed to production</span><span>Issues</span><span>Users told</span><span /></div>
-          {v.releases.map(r => {
-            const n = r.issue_ids.length
-            const allTold = n > 0 && r.told === n
-            const readyIn = r.issue_ids.filter(id => { const x = byId.get(id); return x && !x.told_at && testsDone(x) }).length
-            return (
-              <div key={r.id} className={`rel-hist-item ${open === r.id ? 'open' : ''}`}>
-                <div className="rel-tr" role="row" onClick={() => setOpen(o => o === r.id ? 0 : r.id)}>
-                  <span className="rel-ver"><Icon name={open === r.id ? 'chevron-down' : 'chevron-right'} size={12} />{r.url ? <a href={r.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{r.version}</a> : r.version}</span>
-                  <span>{relDateTime(r.published_at)}{r.imported && <span className="faint xsmall"> · read later</span>}</span>
-                  <span>{n} issue{n === 1 ? '' : 's'}{r.unlinked > 0 && <span className="rel-wait xsmall" title="Merged pull requests that belong to no issue"> · {r.unlinked} PR{r.unlinked === 1 ? '' : 's'} without an issue</span>}{r.parts > 0 && <span className="muted xsmall"> + {r.parts} sub-issue{r.parts === 1 ? '' : 's'}</span>}{r.note && !n && <span className="muted xsmall" title={r.note}> · {r.note}</span>}</span>
-                  <span>{!n ? <span className="faint">—</span> : allTold ? <span className="rel-ok"><Icon name="check" size={12} />All{r.told_at ? ` · ${relDay(r.told_at)}` : ''}</span> : <span className="rel-wait">{r.told} of {n}</span>}</span>
-                  <span className="rel-hist-act" onClick={e => e.stopPropagation()}>
-                    {v.can_tell && readyIn > 0 && <button type="button" className="btn sm rel-btn" disabled={busy === -r.id} onClick={() => tellAll(r)}>{busy === -r.id ? <Spinner size={11} /> : <Icon name="check" size={12} />}Mark {readyIn} told</button>}
-                    {v.can_admin && v.settings.slack_channel_id && <button type="button" className="btn ghost sm rel-btn" disabled={busy === -r.id} onClick={() => repost(r)} title={`Post this release in ${v.slack_channel}`}><Icon name="message" size={12} />{r.slack_posted_at ? 'Post again' : 'Post to Slack'}</button>}
-                  </span>
-                </div>
-                {open === r.id && <div className="rel-hist-list">
-                  {!n && <div className="muted small">{r.note || 'No issues of this team in it.'}</div>}
-                  {r.unlinked > 0 && <ReleaseUnlinked team={team} release={r} canEdit={v.can_test} onChanged={load} />}
-                  {r.issue_ids.map(id => { const x = byId.get(id); return x ? <Link key={id} to={`/issue/${x.identifier}`} className="rel-hist-row">
-                    <span className="rel-id">{x.identifier}</span><span className="ellipsis grow">{x.title}</span>
-                    <span className="muted xsmall">{requestedLabel(x)}</span>
-                    {x.told_at ? <span className="rel-ok xsmall"><Icon name="check" size={11} />told</span> : x.flag_state?.prod === 'off' && testsDone(x) ? <span className="rel-wait xsmall">flag off</span> : testsDone(x) ? <span className="rel-ready xsmall">ready</span> : <span className="rel-wait xsmall">{x.tested_at ? 'user test' : 'not tested'}</span>}
-                  </Link> : null })}
-                </div>}
+    <div className="rel-page scroll-area" ref={page}>
+      <div className="rel-layout">
+        <nav className="rel-nav" aria-label="Releases">
+          <h2>Releases</h2>
+          {options.map(o => <button key={o.value} type="button" className={o.value === 'history' ? 'rel-history-link' : ''}
+            aria-current={o.value === shown ? 'page' : undefined} onClick={() => setView(o.value)}>
+            {o.icon}<span>{o.label}{o.description && <small>{o.description}</small>}</span>
+            {o.hint !== undefined && <span className="rel-count">{o.hint}</span>}
+          </button>)}
+          {v.can_admin && settings}
+        </nav>
+        <div className="rel-content">
+          <div className="rel-mobile">
+            <Select value={shown} onChange={setView} options={options} label="Release view"
+              renderValue={option => <>{option?.icon}{current.label}{list && <span className="rel-count">{list.length}</span>}</>} />
+          </div>
+          {nextTesting.length > 0 && <div className="callout warn rel-testing"><Icon name="alert-triangle" size={16} /><span>
+            {nextTesting.length} {nextTesting.length === 1 ? 'change in the next release still needs' : 'changes in the next release still need'} user testing.
+            {shown !== 'test' && <> <button type="button" className="link-btn" onClick={() => setView('test')}>View user testing</button></>}
+          </span></div>}
+          {shown !== 'history' && shown !== 'flags' && <>
+            <div className="rel-heading">
+              <h2>{current.label} <span className="rel-count">{lists[shown].length}</span></h2>
+              <div className="rel-tools">
+                <label className="rel-find"><Icon name="search" size={15} />
+                  <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search changes" aria-label="Search changes" title="Search by title, ID, person, project, version or flag" />
+                </label>
+                <button type="button" className="btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(o => !o)}>
+                  <Icon name="filter" size={15} />Filters{filterCount > 0 && ` (${filterCount})`}
+                </button>
               </div>
-            )
-          })}
-        </div>
-      )}
+            </div>
+            <p className="rel-guide">{guidance[shown]}</p>
+            {shown === 'next' && pending?.error && <div className="callout danger">{pending.error}</div>}
+            {filtersOpen && <div className="rel-filters">
+              <Select size="sm" className="inline" value={project} onChange={setProject} label="Project" searchable
+                options={[{ value: 0, label: 'Project: all' }, ...projects.map(([id, name]) => ({ value: id, label: name })), { value: -1, label: 'No project' }]} />
+              <Select size="sm" className="inline" value={epic} onChange={setEpic} label="Epic" searchable
+                options={[{ value: 0, label: 'Epic: all' }, ...(v.epics || []).map(e => ({ value: e.id, label: `${e.identifier} ${e.title}` })), { value: -1, label: 'No epic' }]} />
+              <Select size="sm" className="inline" value={client} onChange={setClient} label="Client" searchable
+                options={[{ value: 0, label: 'Client: all' }, ...v.clients.map(c => ({ value: c.id, label: c.name }))]} />
+              <Select size="sm" className="inline" value={req} onChange={setReq} label="Requested by"
+                options={[{ value: 'all', label: 'Requested by: all' }, { value: 'client', label: 'Clients' }, { value: 'internal', label: 'Internal' }, { value: 'none', label: 'Not set' }]} />
+              <Select size="sm" className="inline" value={owner} onChange={setOwner} label="Owner" searchable
+                options={[{ value: 0, label: 'Owner: all' }, ...people.map(pp => ({ value: pp.id, label: personName(pp) }))]} />
+              <Select size="sm" className="inline" value={when} onChange={setWhen} label="Date"
+                options={[{ value: 'all', label: 'Any date' }, ...(lastTold ? [{ value: 'told' as When, label: `Since last announcement on ${relDay(lastTold)}` }] : []), { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }]} />
+              <Select size="sm" className="inline" value={group} onChange={setGroup} label="Group"
+                options={[{ value: 'none', label: 'No grouping' }, { value: 'project', label: 'Group by project' }, { value: 'epic', label: 'Group by epic' }]} />
+            </div>}
+            {(filtered || group !== 'none') && <div className="rel-results">
+              <span role="status">{filtered ? `${rows.length} of ${lists[shown].length} changes` : ''}{group !== 'none' && ` Grouped by ${group}`}</span>
+              {filtered && <button type="button" className="link-btn" onClick={reset}>{q && !filterCount ? 'Clear search' : 'Clear filters'}</button>}
+            </div>}
+            {rows.length ? <div className="rel-list">
+              {groups(rows).map(g => <section key={g.key}>
+                {g.label && <h3 className="rel-group">{g.label}<span className="muted">{g.rows.length}</span></h3>}
+                {g.rows.map(rowOf)}
+              </section>)}
+            </div> : !(shown === 'next' && pending?.error) && <div className="rel-empty">
+              <Icon name={filtered ? 'search' : current.icon} size={22} />
+              {filtered ? 'No changes match your search or filters.' : empty[shown]}
+            </div>}
 
+            {shown === 'next' && pending && pending.unlinked.length > 0 && <>
+              <button type="button" className="rel-sub-toggle" onClick={() => setShowUnlinked(o => !o)} aria-expanded={showUnlinked}>
+                <Icon name={showUnlinked ? 'chevron-down' : 'chevron-right'} size={12} />{pending.unlinked.length} merged pull request{pending.unlinked.length === 1 ? '' : 's'} without an issue
+                <span className="muted"> · link changes users should hear about</span></button>
+              {showUnlinked && <UnlinkedPRs team={team} repo={pending.repo} prs={pending.unlinked} canEdit={v.can_test} onChanged={load} />}
+            </>}
+          </>}
+          {shown === 'flags' && v.flags && <FlagsPanel team={team} flags={v.flags} byId={byId} canRead={v.can_test} onRead={load} />}
+
+          {shown === 'history' && <>
+            <h2 className="rel-h"><span>Release history</span><span className="spacer" />
+              {v.can_test && v.settings.repo && <button type="button" className="btn ghost sm rel-btn" disabled={busy === -1} onClick={check} title={`Ask GitHub for new releases of ${v.settings.repo} now (it is also asked every few minutes)`}>{busy === -1 ? <Spinner size={11} /> : <Icon name="refresh" size={12} />}Check for releases</button>}
+            </h2>
+            <p className="rel-guide">Open a version to see its changes and announcements.</p>
+            {!v.releases.length ? <Empty title="No releases yet" icon="package">The next release published on GitHub for {v.settings.repo || 'the production repository'} shows up here with the issues it carried.{v.can_admin && <> Past releases can be read in <Link to={`/team/${team.key}/settings/releases`}>Team settings → Releases</Link>.</>}</Empty> : (
+              <div className="rel-table rel-hist" role="table">
+                <div className="rel-tr rel-th" role="row"><span>Version</span><span>Released</span><span>Issues</span><span>Announced</span><span /></div>
+                {v.releases.map(r => {
+                  const n = r.issue_ids.length
+                  const allTold = n > 0 && r.told === n
+                  const tested = r.issue_ids.map(id => byId.get(id)).filter((x): x is ShipRow => !!x && !x.told_at && testsDone(x))
+                  const restricted = tested.filter(x => x.flag && x.flag_state?.prod !== 'on').length
+                  const markAll = () => setConfirm({
+                    title: `Mark ${tested.length} as announced?`, label: 'Mark as announced', run: () => tellAll(r),
+                    message: `This marks all tested changes in ${r.version} as announced. It won’t send a message.${restricted ? ` Check who has access first. ${restricted} may be hidden from some or all users.` : ''}`,
+                  })
+                  const post = () => setConfirm({
+                    title: r.slack_posted_at ? 'Post to Slack again?' : 'Post to Slack?', label: 'Post to Slack', run: () => repost(r),
+                    message: `Send the release message for ${r.version} to ${v.slack_channel || 'the team’s Slack channel'}? This won’t mark changes as announced.`,
+                  })
+                  return (
+                    <div key={r.id} className={`rel-hist-item ${open === r.id ? 'open' : ''}`}>
+                      <div className="rel-tr" role="row" onClick={() => setOpen(o => o === r.id ? 0 : r.id)}>
+                        <span className="rel-ver">
+                          <button type="button" aria-expanded={open === r.id}><Icon name={open === r.id ? 'chevron-down' : 'chevron-right'} size={13} />{r.version}</button>
+                          {r.url && <a href={r.url} target="_blank" rel="noreferrer" aria-label={`Open ${r.version} on GitHub`} onClick={e => e.stopPropagation()}><Icon name="external" size={13} /></a>}
+                        </span>
+                        <span>{relDateTime(r.published_at)}{r.imported && <span className="faint xsmall"> · imported</span>}</span>
+                        <span>{n} issue{n === 1 ? '' : 's'}{r.unlinked > 0 && <span className="rel-wait xsmall" title="Merged pull requests that belong to no issue"> · {r.unlinked} PR{r.unlinked === 1 ? '' : 's'} without an issue</span>}{r.parts > 0 && <span className="muted xsmall"> + {r.parts} sub-issue{r.parts === 1 ? '' : 's'}</span>}{r.note && !n && <span className="muted xsmall" title={r.note}> · {r.note}</span>}</span>
+                        <span data-label="Announced">{!n ? <span className="faint">—</span> : allTold ? <span className="rel-ok"><Icon name="check" size={12} />All{r.told_at ? ` · ${relDay(r.told_at)}` : ''}</span> : <span className="rel-wait">{r.told} of {n}</span>}</span>
+                        <span className="rel-hist-act" onClick={e => e.stopPropagation()}>
+                          {v.can_tell && tested.length > 0 && <button type="button" className="btn sm rel-btn" disabled={busy === -r.id} onClick={markAll}>{busy === -r.id ? <Spinner size={11} /> : <Icon name="check" size={12} />}Mark {tested.length} as announced</button>}
+                          {v.can_admin && v.settings.slack_channel_id && <button type="button" className="btn ghost sm rel-btn" disabled={busy === -r.id} onClick={post} title={`Post this release in ${v.slack_channel}`}><Icon name="message" size={12} />{r.slack_posted_at ? 'Post to Slack again' : 'Post to Slack'}</button>}
+                        </span>
+                      </div>
+                      {open === r.id && <div className="rel-hist-list">
+                        {!n && <div className="muted small">{r.note || 'No issues of this team in it.'}</div>}
+                        {r.unlinked > 0 && <ReleaseUnlinked team={team} release={r} canEdit={v.can_test} onChanged={load} />}
+                        {r.issue_ids.map(id => { const x = byId.get(id); return x ? <Link key={id} to={`/issue/${x.identifier}`} className="rel-hist-row">
+                          <span className="rel-id">{x.identifier}</span><span className="ellipsis grow">{x.title}</span>
+                          {requestedLabel(x) && <span className="muted xsmall">{requestedLabel(x)}</span>}
+                          {historyStatus(x)}
+                        </Link> : null })}
+                      </div>}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </>}
+          <footer className="rel-footer">
+            {last && shown !== 'history' && <button type="button" className="rel-latest" onClick={() => setView('history')}>
+              <Icon name="package" size={15} />Latest release <strong>{last.version}</strong> · {relDateTime(last.published_at)}<Icon name="chevron-right" size={13} />
+            </button>}
+            {last?.slack_posted_at && v.slack_channel && <span>Posted in {v.slack_channel}</span>}
+            {last?.slack_error && <span className="danger-text">Slack error · {last.slack_error}</span>}
+            {v.can_admin && (!v.settings.repo || !v.settings.slack_channel_id) && <Link to={`/team/${team.key}/settings/releases`}>
+              {!v.settings.repo ? 'Connect GitHub to track releases' : 'Choose a Slack channel for release messages'}
+            </Link>}
+            {v.can_admin && <div className="rel-mobile">{settings}</div>}
+          </footer>
+        </div>
+      </div>
+
+      {confirm && <Confirm title={confirm.title} message={confirm.message} danger={false} confirmLabel={confirm.label}
+        onCancel={() => setConfirm(null)} onConfirm={() => { setConfirm(null); confirm.run() }} />}
       {linkPR && <Prompt title={`Link the pull request of ${linkPR.identifier}`} placeholder={`Its number (e.g. 7418) or address`} button="Link" onClose={() => setLinkPR(null)}
         onDone={async val => {
           const x = linkPR; setLinkPR(null)
@@ -365,11 +477,9 @@ export default function TeamReleases({ team }: { team: Team }) {
  *  development but not in production first, and the issues behind each. */
 function FlagsPanel({ team, flags, byId, canRead, onRead }: { team: Team; flags: FlagsView; byId: Map<number, ShipRow>; canRead: boolean; onRead: () => void }) {
   const { toast } = useToast()
-  const [open, setOpen] = useState(() => localStorage.getItem('rel-flags-open') !== '0')
   const [which, setWhich] = useState<'behind' | 'issues' | 'all'>('behind')
   const [q, setQ] = useState('')
   const [reading, setReading] = useState(false)
-  useEffect(() => { localStorage.setItem('rel-flags-open', open ? '1' : '0') }, [open])
   const behind = flags.list.filter(f => f.dev === 'on' && f.prod !== 'on')
   const withIssues = flags.list.filter(f => f.issues.length > 0)
   const base = which === 'behind' ? behind : which === 'issues' ? withIssues : flags.list
@@ -384,36 +494,33 @@ function FlagsPanel({ team, flags, byId, canRead, onRead }: { team: Team; flags:
   }
   const val = (v: string | undefined) => <span className={`rel-flag-st ${v || 'unset'}`}>{v === 'on' ? 'On' : v === 'off' ? 'Off' : '—'}</span>
   return <>
-    <h3 className="rel-h"><button type="button" className="rel-told-toggle rel-h" onClick={() => setOpen(o => !o)} aria-expanded={open}>
-      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} /><Icon name="flag" size={13} />Feature flags<span className="muted">{flags.list.length}</span></button>
-      {behind.length > 0 && <span className="rel-wait small">{behind.length} on in development, not in production</span>}
+    <h2 className="rel-h"><span>Feature flags</span>
       <span className="spacer" />
-      {canRead && <button type="button" className="btn ghost sm rel-btn" disabled={reading} onClick={read} title={lastRead ? `Last read ${relDateTime(lastRead)}; read again every 30 minutes and after each release` : undefined}>{reading ? <Spinner size={11} /> : <Icon name="refresh" size={12} />}Read flags now</button>}
-    </h3>
-    {open && <>
-      {errors.length > 0 && <div className="callout danger"><Icon name="alert" size={15} /><span>{errors.map(e => `${e.name}: ${e.error}`).join(' · ')}</span></div>}
-      <div className="rel-filters">
-        <Segmented size="sm" value={which} onChange={setWhich} label="Which flags" options={[
-          { value: 'behind', label: `On in dev, not in prod · ${behind.length}` }, { value: 'issues', label: `With issues · ${withIssues.length}` }, { value: 'all', label: `All · ${flags.list.length}` }]} />
-        <span className="spacer" />
-        <input className="rel-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a flag…" aria-label="Find a flag" />
+      {canRead && <button type="button" className="btn ghost sm rel-btn" disabled={reading} onClick={read} title={lastRead ? `Last read ${relDateTime(lastRead)}; read again every 30 minutes and after each release` : undefined}>{reading ? <Spinner size={11} /> : <Icon name="refresh" size={12} />}Refresh flags</button>}
+    </h2>
+    <p className="rel-guide">These switches control who can use a feature. Limited or hidden features are on for development but unavailable to some or all users.</p>
+    {errors.length > 0 && <div className="callout danger"><Icon name="alert" size={15} /><span>{errors.map(e => `${e.name}: ${e.error}`).join(' · ')}</span></div>}
+    <div className="rel-filters">
+      <Segmented size="sm" value={which} onChange={setWhich} label="Which flags" options={[
+        { value: 'behind', label: `Limited or hidden · ${behind.length}` }, { value: 'issues', label: `With issues · ${withIssues.length}` }, { value: 'all', label: `All · ${flags.list.length}` }]} />
+      <span className="spacer" />
+      <input className="rel-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a flag…" aria-label="Find a flag" />
+    </div>
+    {!flags.list.length ? <div className="rel-empty muted small">{lastRead ? 'No flags found in the env files.' : 'Waiting for the first check.'}</div>
+      : !list.length ? <div className="rel-empty muted small">{!s && which === 'behind' ? 'Every flag on in development is on in production too.' : 'No flag matches.'}</div> : (
+      <div className="rel-table rel-flags" role="table" style={{ ['--rel-flag-cols' as string]: `minmax(200px, 2fr) ${flags.envs.map(() => 'minmax(84px, 0.7fr)').join(' ')} minmax(130px, 1fr) minmax(140px, 1.4fr)` }}>
+        <div className="rel-tr rel-th" role="row"><span>Flag</span>{flags.envs.map(e => <span key={e.name} title={`${e.files.join(' + ')} at ${e.read_ref || e.ref || '…'}`}>{e.name}{e.prod && <span className="faint"> · prod</span>}</span>)}<span>Limited for</span><span>Issues</span></div>
+        {list.map(f => {
+          const d = f.dev === 'on' && f.prod !== 'on' && f.behind_since ? daysSince(f.behind_since) : -1
+          return <div key={f.name} className={`rel-tr ${d >= 0 ? 'rel-flag-behind' : ''}`} role="row">
+            <span className="rel-flag-name ellipsis" title={f.name}>{f.name}</span>
+            {flags.envs.map(e => <span key={e.name} data-label={e.name} title={f.changed[e.name] ? `Since ${relDay(f.changed[e.name])}` : undefined}>{val(f.envs[e.name])}</span>)}
+            <span data-label="Limited for">{d >= 0 ? <span className={d >= 14 ? 'rel-wait' : ''} title={`On in development since ${relDay(f.behind_since)}`}>{d} day{d === 1 ? '' : 's'}</span> : <span className="faint">—</span>}</span>
+            <span data-label="Issues" className="rel-flag-issues">{f.issues.length ? f.issues.slice(0, 6).map(id => { const x = byId.get(id); return x ? <Link key={id} to={`/issue/${x.identifier}`} title={x.title}>{x.identifier}</Link> : null }) : <span className="faint">—</span>}{f.issues.length > 6 && <span className="muted"> +{f.issues.length - 6}</span>}</span>
+          </div>
+        })}
       </div>
-      {!flags.list.length ? <div className="rel-empty muted small">{lastRead ? 'No flags found in the env files.' : 'The flags are read in a moment (or press Read flags now).'}</div>
-        : !list.length ? <div className="rel-empty muted small">{which === 'behind' ? 'Every flag on in development is on in production too.' : 'No flag matches.'}</div> : (
-        <div className="rel-table rel-flags" role="table" style={{ ['--rel-flag-cols' as string]: `minmax(200px, 2fr) ${flags.envs.map(() => 'minmax(84px, 0.7fr)').join(' ')} minmax(130px, 1fr) minmax(140px, 1.4fr)` }}>
-          <div className="rel-tr rel-th" role="row"><span>Flag</span>{flags.envs.map(e => <span key={e.name} title={`${e.files.join(' + ')} at ${e.read_ref || e.ref || '…'}`}>{e.name}{e.prod && <span className="faint"> · prod</span>}</span>)}<span>Off in prod for</span><span>Issues</span></div>
-          {list.map(f => {
-            const d = f.dev === 'on' && f.prod !== 'on' && f.behind_since ? daysSince(f.behind_since) : -1
-            return <div key={f.name} className={`rel-tr ${d >= 0 ? 'rel-flag-behind' : ''}`} role="row">
-              <span className="rel-flag-name ellipsis" title={f.name}>{f.name}</span>
-              {flags.envs.map(e => <span key={e.name} data-label={e.name} title={f.changed[e.name] ? `Since ${relDay(f.changed[e.name])}` : undefined}>{val(f.envs[e.name])}</span>)}
-              <span data-label="Off in prod for">{d >= 0 ? <span className={d >= 14 ? 'rel-wait' : ''} title={`On in development since ${relDay(f.behind_since)}`}>{d} day{d === 1 ? '' : 's'}</span> : <span className="faint">—</span>}</span>
-              <span data-label="Issues" className="rel-flag-issues">{f.issues.length ? f.issues.slice(0, 6).map(id => { const x = byId.get(id); return x ? <Link key={id} to={`/issue/${x.identifier}`} title={x.title}>{x.identifier}</Link> : null }) : <span className="faint">—</span>}{f.issues.length > 6 && <span className="muted"> +{f.issues.length - 6}</span>}</span>
-            </div>
-          })}
-        </div>
-      )}
-    </>}
+    )}
   </>
 }
 
