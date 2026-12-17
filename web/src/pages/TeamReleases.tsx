@@ -21,6 +21,8 @@ type Group = 'none' | 'project' | 'epic' | 'flag'
 type Testing = 'all' | 'none' | 'team' | 'user'
 type View = ListView | 'history' | 'flags'
 
+/** "1 day late": how far past its last test day. */
+const lateWords = (t: { day: number; days: number }) => { const n = t.day - t.days; return `${n} ${n === 1 ? 'day' : 'days'} late` }
 const firstName = (p: Parameters<typeof personName>[0]) => personName(p).split(' ')[0]
 
 // Deadlines are calendar dates. Keep the same date in every time zone.
@@ -469,12 +471,27 @@ export default function TeamReleases({ team }: { team: Team }) {
           {v.can_admin && <Link className="btn ghost icon-only" aria-label="Release settings" title="Release settings"
             to={`/team/${team.key}/settings/releases`}><Icon name="settings" size={17} /></Link>}
         </header>
-        {(testingEpics.length > 0 || nextTesting.length > 0) && <div className="callout warn rel-testing" role="status"><Icon name="alert-triangle" size={16} /><span>
-          <strong>User testing running – check before pushing.</strong>{' '}
-          {testingEpics.length > 0 && <>{testingEpics.map((e, i) => <span key={e.id}>{i > 0 && ', '}<Link to={`/issue/${e.identifier}`}>{e.identifier} {e.title}</Link> ({e.waiting} waiting{e.next ? `, ${e.next} in the next push` : ''})</span>)}. </>}
-          {nextTesting.length > 0 && <>{nextTesting.length} {nextTesting.length === 1 ? 'change in the next release is' : 'changes in the next release are'} still in user testing. </>}
+        {(testingEpics.length > 0 || nextTesting.length > 0) && <div className={`callout ${nextTesting.length ? 'warn' : 'info'} rel-testing`} role="status"><Icon name={nextTesting.length ? 'alert-triangle' : 'info'} size={16} /><div>
+          <strong>{nextTesting.length ? 'User testing running – check before pushing.' : 'User testing running – nothing in the next push waits for it.'}</strong>
+          <ul className="rel-testing-list">
+            {nextTesting.map(x => { const t = tests[x.id]; return <li key={x.id}>
+              <Link to={`/issue/${x.identifier}`}>{x.identifier}</Link> {x.title} is in the <strong>next push</strong> and still in user testing
+              {t && <> (day {Math.min(t.day, t.days)} of {t.days}, {t.late ? <span className="rel-late">{lateWords(t)}</span> : `test by ${dueDate(t)}`})</>}.
+            </li> })}
+            {testingEpics.map(e => {
+              const rows = (v.to_test || []).filter(x => x.epic_id === e.id)
+              const live = rows.filter(x => x.release_id).length
+              const lateRow = rows.map(x => tests[x.id]).filter(t => t?.late).sort((a, b) => b.day - a.day)[0]
+              return <li key={e.id}>
+                Epic <Link to={`/issue/${e.identifier}`}>{e.identifier} {e.title}</Link>: {e.waiting} {e.waiting === 1 ? 'change waits' : 'changes wait'} for a user test
+                {live === e.waiting ? (e.waiting === 1 ? ', already live' : ', all already live') : live > 0 ? `, ${live} already live` : ''}
+                {e.next > 0 ? `, ${e.next} in the next push` : ''}
+                {lateRow && <>, <span className="rel-late">{lateWords(lateRow)}</span></>}.
+              </li>
+            })}
+          </ul>
           {shown !== 'test' && <button type="button" className="link-btn" onClick={() => setView('test')}>View user testing</button>}
-        </span></div>}
+        </div></div>}
         {shown !== 'history' && shown !== 'flags' && <>
           <p className="rel-guide">{guidance[shown]}</p>
           {shown === 'test' && v.can_test && (v.epics || []).length > 0 && <div className="rel-handover">
