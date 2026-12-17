@@ -72,6 +72,11 @@ func TestReleaseHandoverAndAutoTest(t *testing.T) {
 		return is
 	}
 	notes := issue("Meeting notes", map[string]any{"epic": epic.Identifier})
+	var unbuilt store.Issue // still open: an epic's hand-over doesn't send it
+	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": team.ID, "title": "Meeting agenda", "epic": epic.Identifier}, 201, &unbuilt)
+	if _, err := s.store.DB.Exec(`INSERT INTO issue_ship (issue_id, updated_at) VALUES (?, ?)`, unbuilt.ID, store.Now()); err != nil {
+		t.Fatal(err) // it has release data (as a found pull request gives it)
+	}
 	alone := issue("Export", nil)
 
 	// no user testers yet: nothing to hand over to
