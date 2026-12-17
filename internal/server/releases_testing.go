@@ -57,6 +57,9 @@ func (s *Server) testInfo(st releaseSettings, x *shipRow) *testInfo {
 	if x == nil || !st.userTesting() || (x.TestedAt == nil && x.HandedOverAt == nil) || x.UserTestedAt != nil || x.ToldAt != nil || x.isEpic || (x.NoRelease && x.ReleaseID == nil) {
 		return nil
 	}
+	if x.TestedAt == nil && x.StateType != "completed" && x.SubTotal == 0 {
+		return nil // handed over (with its epic) but not built yet: nothing to test
+	}
 	if x.TestedAt == nil { // handed over, the engineer hasn't tested it: no days counted yet
 		return &testInfo{Since: *x.HandedOverAt, Days: st.TestDays, NotStarted: true}
 	}
