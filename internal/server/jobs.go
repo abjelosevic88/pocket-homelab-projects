@@ -24,6 +24,7 @@ func (s *Server) jobs(ctx context.Context) {
 		now := time.Now()
 		if now.Sub(lastCycles) >= 10*time.Minute {
 			s.testReminderJob(ctx, now)
+			s.epicTestReminderJob(ctx)
 			s.cycleJob(ctx)
 			lastCycles = now
 		}

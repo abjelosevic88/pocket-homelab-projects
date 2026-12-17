@@ -16,6 +16,8 @@ import { type Anchor, Confirm, Popover, rectOf, useToast } from '../ui'
 const EMOJIS = ['👍', '❤️', '🎉', '😄', '👀', '🚀', '🙏', '👎']
 const APP_NAME: Record<string, string> = { tasks: 'Pocket Tasks', calendar: 'Pocket Calendar', contacts: 'Pocket Contacts', notes: 'Pocket Notes', ai: 'Pocket AI', git: 'Git', system: 'Pocket Projects', core: 'Pocket Core', checks: 'GitHub checks' }
 
+const SIGN_OFF: Record<string, string> = { build: 'build', ai_testing: 'AI testing', handover: 'handover', user_testing: 'user testing', launch: 'launch' }
+
 function historyIcon(f: string): string {
   if (f === 'state') return 'circle'
   if (f === 'assignee') return 'user'
@@ -24,7 +26,8 @@ function historyIcon(f: string): string {
   if (f === 'project') return 'briefcase'
   if (f === 'milestone') return 'diamond'
   if (f === 'cycle') return 'cycle'
-  if (f === 'due_date') return 'calendar'
+  if (f === 'due_date' || f === 'epic_start' || f === 'epic_launch') return 'calendar'
+  if (f === 'sign_off' || f === 'sign_off_undone') return 'check'
   if (f === 'estimate') return 'triangle'
   if (f === 'parent' || f === 'waits_for_sub_issues') return 'subtasks'
   if (f === 'epic' || f === 'is_epic') return 'epic'
@@ -64,6 +67,11 @@ export function historySentence(h: History, isMe: (id: number | null) => boolean
     case 'is_epic': return h.to_value === 'true' ? <>made this an epic</> : <>turned this epic back into an issue</>
     case 'parent': return h.to_value && h.to_value !== '0' ? <>made this a sub-issue of <B>{to}</B></> : <>removed the parent <B>{from}</B></>
     case 'due_date': return h.to_value ? <>set the due date to <B>{shortDate(h.to_value)}</B></> : <>removed the due date</>
+    case 'epic_start': return h.to_value ? <>set the start date to <B>{shortDate(h.to_value)}</B></> : <>removed the start date</>
+    case 'epic_launch': return h.to_value ? <>set the target launch date to <B>{shortDate(h.to_value)}</B></> : <>removed the target launch date</>
+    case 'done_when': return <>updated Done when</>
+    case 'sign_off': return h.to_value === 'launch' ? <>launched it</> : h.to_value === 'handover' ? <>marked the handover call as done</> : <>signed off <B>{SIGN_OFF[h.to_value] || h.to_value}</B></>
+    case 'sign_off_undone': return <>took back the <B>{SIGN_OFF[h.from_value] || h.from_value}</B> sign-off</>
     case 'label_added': return <>added the label <B>{to}</B></>
     case 'label_removed': return <>removed the label <B>{from}</B></>
     case 'title': return <>renamed the issue from <B>{h.from_value}</B> to <B>{h.to_value}</B></>

@@ -109,6 +109,8 @@ export interface IssueDetail extends Issue {
   shared_notes: SharedNote[]
   /** Your own sticky note on it (null without one; missing on an older connected instance that has no sticky notes). */
   sticky?: Sticky | null
+  /** An epic's roadmap plan (null for other issues; missing on an older connected instance). */
+  epic_plan?: import('./roadmap').EpicPlan | null
 }
 export type StickyColor = 'yellow' | 'green' | 'blue' | 'red' | 'gray'
 /** A sticky note: where an issue stands for you. Nobody else sees it. */

@@ -33,6 +33,7 @@ import { IssueDeploy, useIssueDeploy } from '../components/issue/Deploy'
 import { copyIssueForAI } from '../lib/issue-copy'
 import { StickyNote } from '../components/issue/StickyNote'
 import { ReleaseBox } from '../components/issue/ReleaseBox'
+import { EpicPlanSection } from '../components/roadmap/EpicPlanSection'
 import '../styles/releases.css'
 import { CodeButton, CodeConversations, type CodePanel, sameConversation, CodePanelContext, CodeSide, type IssueCode, useIssueCode } from '../components/issue/CodeWithAI'
 import '../styles/issues.css'
@@ -271,6 +272,7 @@ export default function IssuePage() {
               canShare={canEdit} onShared={n => openShared(n)} />
           </div>}
           <IssueDeploy issue={d} deploy={deploy} onFixStarted={code.reload} />
+          {d.is_epic && d.epic_plan && !d.deleted_at && <EpicPlanSection plan={d.epic_plan} today={app.boot?.today || ''} onChanged={p => setD(cur => cur && cur.id === d.id ? { ...cur, epic_plan: p } : cur)} />}
           {d.is_epic && <EpicIssues issue={d} canEdit={canEdit} onChanged={load} />}
           <SubIssues issue={d} canEdit={canEdit} onChanged={load} breakdownRef={breakdownRef} />
           <Relations issue={d} canEdit={canEdit} onChanged={load} addRef={relAdd} />
