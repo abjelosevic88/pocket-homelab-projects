@@ -17,7 +17,7 @@ import '../styles/releases.css'
 
 type When = 'all' | 'told' | '7' | '30'
 type ListView = 'ready' | 'flag' | 'test' | 'next' | 'waiting' | 'told'
-type Group = 'none' | 'project' | 'epic'
+type Group = 'none' | 'project' | 'epic' | 'flag'
 type Testing = 'all' | 'none' | 'team' | 'user'
 type View = ListView | 'history' | 'flags'
 
@@ -190,7 +190,12 @@ export default function TeamReleases({ team }: { team: Team }) {
   // A user tester (Team settings → Releases) records their own test on any
   // change; everyone else who can test records the team's test.
   const testAction = (x: ShipRow) => {
-    if (x.sub_total) return null
+    if (x.sub_total) { // tested once its parts are: open it to test them
+      const left = !x.tested_at ? x.sub_total - x.sub_tested : userTesting && !x.user_tested_at ? x.sub_total - (x.sub_user_tested || 0) : 0
+      if (!left || (x.tested_at ? !v.can_user_test : !v.can_test)) return null
+      return <Link className="btn" to={`/issue/${x.identifier}`} title="It counts as tested once its sub-issues are: test them on the issue page">
+        <Icon name="git-branch" size={14} />Test its {left === 1 ? 'part' : `${left} parts`}</Link>
+    }
     const user = userTesting && v.can_user_test && !x.user_tested_at
     if (!user && (x.tested_at || !v.can_test)) return null
     const label = user ? 'Mark user tested' : userTesting ? 'Mark engineer tested' : 'Mark as tested'
@@ -248,13 +253,14 @@ export default function TeamReleases({ team }: { team: Team }) {
     const can = v.can_test
     const open = (e: React.MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); if (can) setFlagEdit({ row: x, at: rectOf(e.currentTarget) }) }
     const envs = st ? Object.entries(st.envs).map(([e, val]) => `${e}: ${val}`).join(' · ') : ''
-    if (!x.flag) return <button type="button" className="rel-chip rel-flag-chip is-empty" disabled={!can} onClick={open}
-      title={x.flag_from === 'none' ? 'Set by hand: it sits behind no flag' : can ? 'No flag found in its pull requests: set one' : 'No flag found in its pull requests'}>
+    const said = x.flag_from === 'none' || x.flag_from === 'pr-none' // known to have none, not just none found
+    if (!x.flag) return <button type="button" className={`rel-chip rel-flag-chip ${said ? '' : 'is-empty'}`} disabled={!can} onClick={open}
+      title={x.flag_from === 'none' ? 'Set by hand: it sits behind no flag' : x.flag_from === 'pr-none' ? 'Its pull request says: Feature flag: none' : can ? 'No flag found in its pull requests: set one, or write “Feature flag: NAME” or “Feature flag: none” in the pull request' : 'No flag found in its pull requests'}>
       <Icon name="flag" size={12} />No flag</button>
     return <button type="button" className="rel-chip rel-flag-chip" disabled={!can} onClick={open}
       title={`${x.flag} — ${flagFromWords(x.flag_from)}${envs ? `\n${envs}` : ''}`}>
       <span className={`rel-flag-dot ${st?.prod || 'unset'}`} /><span className="rel-flag-name ellipsis">{x.flag}</span>
-      <span className={`rel-flag-st ${st?.prod || 'unset'}`}>{st?.prod === 'on' ? 'On in prod' : st?.prod === 'off' ? 'Off in prod' : st?.prod === 'partial' ? 'Partly on' : 'Not set'}</span></button>
+      <span className={`rel-flag-st ${st?.prod || 'unset'}`}>{st?.prod === 'on' ? 'On in prod' : st?.prod === 'off' ? 'Off in prod' : st?.prod === 'partial' ? 'Partly on' : 'Missing in prod (off)'}</span></button>
   }
   const noRelease = (x: ShipRow) => tick(x, { no_release: true }, `${x.identifier} needs no release`)
   const releasedCell = (x: ShipRow) => {
@@ -376,6 +382,16 @@ export default function TeamReleases({ team }: { team: Team }) {
     if (group === 'none') return [{ key: 'all', label: null, rows: list }]
     const m = new Map<string, { key: string; label: React.ReactNode; rows: ShipRow[]; sort: string }>()
     for (const x of list) {
+      if (group === 'flag') { // by feature flag: what users will (not) see
+        const key = x.flag || ''
+        const st = x.flag_state?.prod || 'unset'
+        if (!m.has(key)) m.set(key, { key, sort: key ? `${st === 'on' ? 1 : 0}${key}` : '￿',
+          label: key ? <><span className={`rel-flag-dot ${st}`} /><code className="rel-flag-name">{key}</code>
+            <span className={`rel-flag-st ${st}`}>{st === 'on' ? 'On in production' : st === 'off' ? 'Off in production: users won’t see these' : st === 'partial' ? 'Partly on in production' : 'Missing in production (off): users won’t see these'}</span></>
+            : <span className="muted">No flag: users get these with the release</span>, rows: [] })
+        m.get(key)!.rows.push(x)
+        continue
+      }
       const key = group === 'project' ? String(x.project_id || 0) : String(x.epic_id || 0)
       const name = group === 'project' ? (x.project_name || '') : (x.epic_title || '')
       if (!m.has(key)) m.set(key, { key, sort: name ? name.toLowerCase() : '￿',
@@ -403,6 +419,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   })
   const current = available.find(o => o.value === asked) || available[0]
   const shown = current.value
+  const untestedNote = shown !== 'next' || !v.next_untested ? '' : v.next_untested === lists.next.length ? ' · none tested' : ` · ${v.next_untested} not tested`
   const list = shown === 'history' || shown === 'flags' ? null : lists[shown]
   const rows = list?.filter(match) || []
   const empty: Record<ListView, string> = {
@@ -435,9 +452,9 @@ export default function TeamReleases({ team }: { team: Team }) {
       <ReleaseNavigation options={options} current={shown} onChange={setView} />
       <div className="rel-page scroll-area" ref={page}><div className="rel-content">
         <header className="rel-heading">
-          <h2 className="rel-title">{current.label}{list && <span className="rel-count">{list.length}{shown === 'next' && v.next_untested ? ` · ${v.next_untested} not tested` : ''}</span>}</h2>
+          <h2 className="rel-title">{current.label}{list && <span className="rel-count">{list.length}{untestedNote}</span>}</h2>
           <Select className="rel-view" value={shown} onChange={setView} options={options} label="Release view" width={288}
-            renderValue={option => <>{option?.icon}<span>{current.label}</span>{list && <span className="rel-count">{list.length}{shown === 'next' && v.next_untested ? ` · ${v.next_untested} not tested` : ''}</span>}</>} />
+            renderValue={option => <>{option?.icon}<span>{current.label}</span>{list && <span className="rel-count">{list.length}{untestedNote}</span>}</>} />
           {list && (
             <div className="rel-tools">
               <label className="rel-find"><Icon name="search" size={15} />
@@ -484,7 +501,7 @@ export default function TeamReleases({ team }: { team: Team }) {
             <Select size="sm" className="inline" value={when} onChange={setWhen} label="Date"
               options={[{ value: 'all', label: 'Any date' }, ...(lastTold ? [{ value: 'told' as When, label: `Since last announcement on ${relDay(lastTold)}` }] : []), { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }]} />
             <Select size="sm" className="inline" value={group} onChange={setGroup} label="Group"
-              options={[{ value: 'none', label: 'No grouping' }, { value: 'project', label: 'Group by project' }, { value: 'epic', label: 'Group by epic' }]} />
+              options={[{ value: 'none', label: 'No grouping' }, { value: 'project', label: 'Group by project' }, { value: 'epic', label: 'Group by epic' }, ...(flagsOn ? [{ value: 'flag' as Group, label: 'Group by feature flag' }] : [])]} />
           </div>}
           {(filtered || group !== 'none') && <div className="rel-results">
             <span role="status">{filtered ? `${rows.length} of ${lists[shown].length} changes` : ''}{group !== 'none' && ` Grouped by ${group}`}</span>

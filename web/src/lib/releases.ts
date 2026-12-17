@@ -26,7 +26,7 @@ export interface ShipRow {
   /** 'checks': Engineer tested was ticked by its pull requests' passing checks */
   tested_ci?: string
   /** its feature flag: set by hand, found in its pull requests, or its issue's / epic's */
-  flag_mode?: '' | 'set' | 'none'; flag?: string; flag_from?: '' | 'set' | 'none' | 'pr' | 'sub-issues' | 'issue' | 'epic'
+  flag_mode?: '' | 'set' | 'none'; flag?: string; flag_from?: '' | 'set' | 'none' | 'pr-said' | 'pr-none' | 'pr' | 'sub-issues' | 'issue' | 'epic'
   flag_state?: FlagState | null; flag_found?: string
 }
 
@@ -43,7 +43,15 @@ export interface FlagEnv { name: string; ref: string; files: string[]; prod: boo
 
 export interface FlagsView {
   envs: (FlagEnv & { label?: string; read_ref: string; read_at: string; error: string })[]
-  list: (FlagState & { issues: number[] })[]
+  /** issues: all its issues (done or not); next: those in the next push */
+  list: (FlagState & { issues: number[]; next?: number[] })[]
+  /** issues not done yet that have a flag (the release lists don't hold them) */
+  open?: OpenFlagIssue[]
+}
+
+export interface OpenFlagIssue {
+  id: number; identifier: string; title: string; state_type: string; state_name: string; assignee_id: number | null
+  epic_identifier?: string; epic_title?: string; flag: string; flag_from: ShipRow['flag_from']
 }
 
 /** How long an issue has waited for its user test. */
@@ -124,13 +132,15 @@ export const ignoreReleasePR = (team: string, repo: string, pr: RelPR, ignored: 
 
 /** "On", "Off", "On in VS production only"… for a flag in production. */
 export function flagWord(v: FlagValue | undefined): string {
-  return v === 'on' ? 'On' : v === 'off' ? 'Off' : v === 'partial' ? 'Partly on' : 'Not set'
+  return v === 'on' ? 'On' : v === 'off' ? 'Off' : v === 'partial' ? 'Partly on' : 'Missing (off)'
 }
 
 /** Where an issue's flag came from, in words. */
 export function flagFromWords(from: ShipRow['flag_from']): string {
   switch (from) {
     case 'set': return 'set by hand'
+    case 'pr-said': return 'named in its pull request (Feature flag: …)'
+    case 'pr-none': return 'no flag (its pull request says so)'
     case 'pr': return 'found in its pull request'
     case 'sub-issues': return 'found in its sub-issues’ pull requests'
     case 'issue': return 'its parent issue’s flag'
