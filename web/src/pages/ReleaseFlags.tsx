@@ -154,7 +154,7 @@ export default function FlagsPanel({ team, flags, byId, canRead, onRead }: Props
             <div className="flag-dates">
               {!showAge && f.behind_since && <span>Waiting since {relDay(f.behind_since)}</span>}
               {flags.envs.map(e => <span key={e.name}>
-                {envLabel(e)} · {flagWord(f.envs[e.name])}{f.changed[e.name] && ` since ${relDay(f.changed[e.name])}`}
+                {envLabel(e)} · <span className={f.envs[e.name] === 'off' ? 'flag-value off' : undefined}>{flagWord(f.envs[e.name])}</span>{f.changed[e.name] && ` since ${relDay(f.changed[e.name])}`}
               </span>)}
             </div>
           </td></tr>}

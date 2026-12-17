@@ -30,8 +30,8 @@
 .flag-value svg { width: 16px; height: 16px; padding: 2px; stroke-width: 2.5; border-radius: 50%; }
 .flag-value.on { color: var(--green-ink); }
 .flag-value.on svg { background: var(--success-soft); }
-.flag-value.off { color: var(--text-2); }
-.flag-value.off svg { color: var(--text-2); background: var(--surface-3); }
+.flag-value.off { color: var(--red-ink); }
+.flag-value.off svg { background: var(--danger-soft); }
 .flag-value.unset { color: var(--muted); font-weight: 400; }
 .flag-value.unset svg { stroke-dasharray: 6 5; padding: 0; stroke-width: 1.8; }
 .flag-age { font-variant-numeric: tabular-nums; color: var(--text-2); }
