@@ -554,11 +554,12 @@ type shipRow struct {
 	SubTotal     int        `json:"sub_total"`
 	SubTested    int        `json:"sub_tested"`
 	SubReleased  int        `json:"sub_released"`
-	NoRelease    bool       `json:"no_release"`     // needs no release (ticked, or a label the team skips)
-	NoReleaseWhy string     `json:"no_release_why"` // "" | ticked | label
-	PRs          int        `json:"prs"`            // pull requests linked (its own and its sub-issues')
-	Next         bool       `json:"next"`           // merged on the development branch, not on production yet
-	MoreSince    string     `json:"more_since"`     // live in this version already, with more work merged since (Next)
+	SubOpen      []subPart  `json:"sub_open,omitempty"` // its sub-issues that aren't done yet: nothing to test there
+	NoRelease    bool       `json:"no_release"`         // needs no release (ticked, or a label the team skips)
+	NoReleaseWhy string     `json:"no_release_why"`     // "" | ticked | label
+	PRs          int        `json:"prs"`                // pull requests linked (its own and its sub-issues')
+	Next         bool       `json:"next"`               // merged on the development branch, not on production yet
+	MoreSince    string     `json:"more_since"`         // live in this version already, with more work merged since (Next)
 
 	isEpic   bool
 	ownRel   *int64
@@ -623,6 +624,13 @@ func (s *Server) teamReleases(ctx context.Context, teamID int64, limit int) ([]r
 		out = append(out, x)
 	}
 	return out, rows.Err()
+}
+
+// subPart: a sub-issue that isn't done yet, shown as what its parent waits for.
+type subPart struct {
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	StateName  string `json:"state_name"`
 }
 
 // shipRows loads the team's live, not canceled issues that are done, tested
@@ -699,6 +707,7 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		total, tested, released, user int
 		lastTest, lastRelAt, lastUser string
 		lastRel                       *shipRow
+		open                          []subPart
 	}
 	sums := map[int64]*agg{}
 	for _, x := range out {
@@ -717,6 +726,9 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 			sums[*x.ParentID] = a
 		}
 		a.total++
+		if x.StateType != "completed" {
+			a.open = append(a.open, subPart{Identifier: x.Identifier, Title: x.Title, StateName: x.StateName})
+		}
 		if x.TestedAt != nil {
 			a.tested++
 			if *x.TestedAt > a.lastTest {
@@ -742,6 +754,8 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 			continue
 		}
 		p.SubTotal, p.SubTested, p.SubReleased, p.SubUserTested = a.total, a.tested, a.released, a.user
+		sort.Slice(a.open, func(i, j int) bool { return a.open[i].Identifier < a.open[j].Identifier })
+		p.SubOpen = a.open
 		if p.TestedAt == nil && a.tested == a.total {
 			t := a.lastTest
 			p.TestedAt, p.TestedFrom = &t, "sub-issues"

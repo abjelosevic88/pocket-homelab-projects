@@ -12,6 +12,8 @@ export interface ShipRow {
   completed_at: string | null
   requested: Requested; client_id: number | null; client_name: string; requested_user: string
   tested_at: string | null; tested_by: number | null; tested_from?: string
+  /** its sub-issues that aren't done yet (nothing to test there yet) */
+  sub_open?: { identifier: string; title: string; state_name: string }[]
   release_id: number | null; version: string; released_at: string | null; released_from?: string
   told_at: string | null; told_by: number | null
   sub_total: number; sub_tested: number; sub_released: number

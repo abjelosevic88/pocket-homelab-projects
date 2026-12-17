@@ -195,11 +195,16 @@ export default function TeamReleases({ team }: { team: Team }) {
   // A user tester (Team settings → Releases) records their own test on any
   // change; everyone else who can test records the team's test.
   const testAction = (x: ShipRow) => {
-    if (x.sub_total) { // tested once its parts are: open it to test them
-      const left = !x.tested_at ? x.sub_total - x.sub_tested : userTesting && !x.user_tested_at ? x.sub_total - (x.sub_user_tested || 0) : 0
-      if (!left || (x.tested_at ? !v.can_user_test : !v.can_test)) return null
-      return <Link className="btn" to={`/issue/${x.identifier}`} title="It counts as tested once its sub-issues are: test them on the issue page">
+    if (x.sub_total) { // tested once its parts are: open it to test the done ones
+      const open = x.sub_open || []
+      const tested = !x.tested_at ? x.sub_tested : userTesting && !x.user_tested_at ? (x.sub_user_tested || 0) : x.sub_total
+      const left = Math.max(0, x.sub_total - tested - open.length) // done parts still to test
+      const may = x.tested_at ? v.can_user_test : v.can_test
+      if (left && may) return <Link className="btn" to={`/issue/${x.identifier}`} title="It counts as tested once its sub-issues are: test them on the issue page">
         <Icon name="git-branch" size={14} />Test its {left === 1 ? 'part' : `${left} parts`}</Link>
+      if (open.length && tested < x.sub_total) return <span className="rel-waits" title={`It counts as tested once its sub-issues are, and ${open.length === 1 ? 'this one isn’t' : 'these aren’t'} done yet:\n${open.map(o => `${o.identifier} ${o.title} (${o.state_name})`).join('\n')}`}>
+        <Icon name="git-branch" size={14} />Waits for <Link to={`/issue/${open[0].identifier}`}>{open[0].identifier}</Link> ({open[0].state_name}){open.length > 1 && ` +${open.length - 1}`}</span>
+      return null
     }
     const user = userTesting && v.can_user_test && !x.user_tested_at
     if (!user && (x.tested_at || !v.can_test)) return null
