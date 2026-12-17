@@ -297,6 +297,14 @@ export default function TeamReleases({ team }: { team: Team }) {
       })
     } else run()
   }
+  /** The issue's newest UI test (it ticks nothing: Engineer tested stays a person's or the checks'). */
+  const uiTestChip = (x: ShipRow) => {
+    const t = x.ui_test
+    if (!t) return null
+    const mark = t.outcome === 'passed' ? '✓' : t.outcome === 'look' ? '!' : t.outcome === 'failed' ? '✗' : '–'
+    return <a className={`rel-uitest ${t.outcome}`} href={`${V1}/issues/${x.id}/deploy/${t.deploy_id}/report`} target="_blank" rel="noreferrer"
+      title={`UI test: ${t.label}${t.reason ? ` — ${t.reason}` : ''}${t.finished_at ? ` · ${relDay(t.finished_at)}` : ''}\nOpen the report`}>UI test {mark}</a>
+  }
   const announce = (x: ShipRow) => (
     <button type="button" className="btn rel-announce" disabled={busy === x.id}
       aria-label={`Mark as announced for ${x.identifier}`}
@@ -342,6 +350,7 @@ export default function TeamReleases({ team }: { team: Team }) {
               {x.project_name && group !== 'project' && <span className="rel-chip"><Icon name="target" size={12} />{x.project_name}</span>}
               {x.epic_title && group !== 'epic' && <span className="rel-chip" title={x.epic_identifier}><Icon name="epic" size={12} />{x.epic_title}</span>}
               {flagsOn && flagChip(x)}
+              {uiTestChip(x)}
             </div>
           </div>
           <div className="rel-status">{status(x)}</div>

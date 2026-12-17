@@ -279,7 +279,68 @@ export interface DeployRun {
   mine: boolean
   /** a UI test run (the project's test commands): url is its report, kept when it failed too */
   test?: boolean
+  /** what the UI test came to (absent from an older Pocket AI and on plain deploys) */
+  outcome?: UITestOutcome | ''
+  result?: UITestResult | null
 }
+
+/** passed · look = passed, but a person should look · failed · skipped = nothing was run */
+export type UITestOutcome = 'passed' | 'look' | 'failed' | 'skipped'
+
+/** What a UI test found. Every part may be missing. */
+export interface UITestResult {
+  outcome?: UITestOutcome
+  label?: string
+  reason?: string
+  deployed?: boolean
+  lane?: string
+  /** the report's folder on the test machine */
+  dir?: string
+  /** what the change does for a user */
+  summary?: string[]
+  criteria?: { text: string; verdict?: 'met' | 'not_met' | 'unchecked'; notes?: string }[]
+  /** image / before: files of the report */
+  screens?: { title: string; verdict?: 'ok' | 'problem' | 'unsure'; notes?: string; image?: string; before?: string }[]
+  unexpected?: string[]
+  /** one sentence on how it went */
+  headline?: string
+  /** what a person should look at (a run that needs a look) */
+  look?: string[]
+  /** what the test could not show */
+  not_covered?: string[]
+  counts?: Record<string, number>
+}
+
+/** One UI test of an issue's branch, as Pocket Projects remembers it. */
+export interface UITest {
+  id: number
+  issue_id: number
+  /** the run in Pocket AI */
+  deploy_id: number
+  branch: string
+  sha: string
+  started_by: number | null
+  started_at: string
+  finished_at: string | null
+  status: 'running' | 'ok' | 'failed'
+  /** '' from an older Pocket AI: verdict says it */
+  outcome: UITestOutcome | ''
+  /** the outcome in effect ('' while it runs) */
+  verdict: UITestOutcome | ''
+  label: string
+  reason: string
+  /** only on the issue's newest test */
+  result: UITestResult | null
+  /** the report on the test machine (most people can't reach it) */
+  url: string
+  /** started by itself (a pull request got new commits) */
+  auto: boolean
+  comment_id: number | null
+  report_url: string
+}
+
+/** A team's choices for UI tests (Team settings → Pocket AI). */
+export interface TeamUITests { comment: boolean; auto: boolean; auto_by: number | null }
 
 export interface DeployConfig { host_id: number; dir: string; run: string[]; url: string; current?: string; check?: string; quick?: string[]; quick_check?: string; test?: string[] }
 
@@ -349,4 +410,8 @@ export interface DeployInfo {
   mine?: boolean
   shared?: { config: DeployConfig; host_name?: string } | null
   own?: { config: DeployConfig; host_name?: string } | null
+  /** the issue's newest UI test, with what it found */
+  ui_test?: UITest | null
+  /** its last ten, newest first (without what they found) */
+  ui_tests?: UITest[]
 }

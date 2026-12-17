@@ -77,6 +77,8 @@ func (s *Server) remoteAPI() http.Handler {
 	r.Post("/issues/{ref}/code", s.handleRemoteStartCode)
 	r.Post("/issues/{ref}/code/{draft}/unlink", s.handleRemoteCodeUnlink)
 	r.Delete("/issues/{ref}/code/{draft}", s.handleRemoteCodeDelete)
+	// a UI test's report over there: the browser is sent to that instance (ui_test_report.go)
+	r.Get("/issues/{ref}/deploy/{id}/report", s.handleRemoteReport)
 	notHere := func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotImplemented, "adding issues of a connected instance to your Pocket Tasks or Calendar is not there yet")
 	}

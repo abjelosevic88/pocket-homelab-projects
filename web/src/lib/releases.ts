@@ -30,6 +30,8 @@ export interface ShipRow {
   /** its feature flag: set by hand, found in its pull requests, or its issue's / epic's */
   flag_mode?: '' | 'set' | 'none'; flag?: string; flag_from?: '' | 'set' | 'none' | 'pr-said' | 'pr-none' | 'pr' | 'sub-issues' | 'issue' | 'epic'
   flag_state?: FlagState | null; flag_found?: string
+  /** its newest finished UI test (shown only: it ticks nothing) */
+  ui_test?: { deploy_id: number; outcome: 'passed' | 'look' | 'failed' | 'skipped'; label: string; reason: string; branch: string; finished_at: string }
 }
 
 export type FlagValue = 'on' | 'off' | 'partial' | 'unset'

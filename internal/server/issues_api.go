@@ -54,6 +54,9 @@ type actor struct {
 	app  string // acting Pocket app, "git", "system", "" for the person
 	name string
 	base string // the app's public address for links
+	// quiet: a person who is not told about a comment this actor writes (the
+	// result of a run they started themselves)
+	quiet int64
 }
 
 func (s *Server) actorOf(r *http.Request) actor {
@@ -1746,13 +1749,16 @@ func (s *Server) addComment(ctx context.Context, who actor, is *store.Issue, bod
 	link := who.base + "/issue/" + is.Identifier
 	mentioned := map[int64]bool{}
 	for _, uid := range s.mentionedPeople(ctx, []int64{is.TeamID}, body) {
+		if uid == who.quiet {
+			continue
+		}
 		mentioned[uid] = true
 		_ = s.store.Subscribe(ctx, is.ID, uid, true)
 		s.notifyPerson(ctx, store.Notification{UserID: uid, Kind: "mentioned", IssueID: &is.ID, TeamID: &is.TeamID, CommentID: &c.ID, ActorID: who.idPtr(), ActorApp: who.app,
 			Title: who.name + " mentioned you on " + is.Identifier, Body: excerpt(body, 200)}, link)
 	}
 	for _, uid := range s.store.Subscribers(ctx, is.ID) {
-		if mentioned[uid] {
+		if mentioned[uid] || uid == who.quiet {
 			continue
 		}
 		s.notifyPerson(ctx, store.Notification{UserID: uid, Kind: "comment", IssueID: &is.ID, TeamID: &is.TeamID, CommentID: &c.ID, ActorID: who.idPtr(), ActorApp: who.app,

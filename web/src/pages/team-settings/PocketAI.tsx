@@ -3,9 +3,11 @@
 // member, their own server, folder, login and agent, and their own deploy.
 import { useEffect, useMemo, useState } from 'react'
 import { api, V1 } from '../../lib/api'
-import type { AgentChoice, AgentOptions, DeployConfig, DeployInfo, MyAI, PersonAI, Team, TeamAI } from '../../lib/types'
+import { useApp } from '../../lib/app-context'
+import type { AgentChoice, AgentOptions, DeployConfig, DeployInfo, MyAI, PersonAI, Team, TeamAI, TeamUITests } from '../../lib/types'
 import { FolderInput } from '../../components/FolderInput'
 import { Icon } from '../../components/icons'
+import { personName } from '../../components/issue-bits'
 import { type Option, Select } from '../../components/Select'
 import { errMsg, Field, Loading, useAsync, useToast } from '../../components/ui'
 import { Section } from '../settings/common'
@@ -272,6 +274,7 @@ function DeploySettings({ team, admin, hostOpts }: { team: Team; admin: boolean;
           {!admin && !d.shared ? <div className="muted small">None yet — a team admin sets it up.</div>
             : <DeployForm team={team} scope="" cfg={d.shared?.config} hostName={d.shared?.host_name} editable={admin} hostOpts={hostOpts} onSaved={saved} />}
         </div>
+        <UITestChoices team={team} admin={admin} />
         <div className="stack">
           <div className="ui-sublabel">Your own deploy{d.mine ? <span className="badge ok" style={{ marginLeft: 8 }}>you deploy with this</span> : null}</div>
           {d.own || ownOpen
@@ -281,6 +284,42 @@ function DeploySettings({ team, admin, hostOpts }: { team: Team; admin: boolean;
         </div>
       </div>
     </Section>
+  )
+}
+
+/** What the team does with its UI tests: the result as a comment on the issue, and running them by themselves.
+ *  Saved at once, by team admins. */
+function UITestChoices({ team, admin }: { team: Team; admin: boolean }) {
+  const app = useApp()
+  const { toast } = useToast()
+  const st = useAsync(() => api.get<TeamUITests>(`${V1}/teams/${team.key}/ui-test`), [team.key])
+  const [busy, setBusy] = useState(false)
+  if (!st.data) return null
+  const c = st.data
+  const save = async (patch: Partial<TeamUITests>, ok: string) => {
+    setBusy(true)
+    try { st.setData(await api.put<TeamUITests>(`${V1}/teams/${team.key}/ui-test`, patch)); toast(ok) }
+    catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+  const by = c.auto_by ? (c.auto_by === app.user?.id ? 'you' : personName(app.person(c.auto_by))) : 'whoever switched it on'
+  return (
+    <div className="stack">
+      <div className="ui-sublabel">UI tests</div>
+      <label className="ai-send-now">
+        <input type="checkbox" checked={c.comment} disabled={!admin || busy}
+          onChange={e => save({ comment: e.target.checked }, e.target.checked ? 'UI tests comment on the issue' : 'UI tests no longer comment on the issue')} />
+        <span><b>Write the result as a comment on the issue</b><small className="muted">{c.comment
+          ? 'Each UI test adds one comment: what changed, the checks, the screens to look at and a link to the report. People who follow the issue are told.'
+          : 'The result shows in the issue’s Deploy section and in its Activity only.'}</small></span>
+      </label>
+      <label className="ai-send-now">
+        <input type="checkbox" checked={c.auto} disabled={!admin || busy}
+          onChange={e => save({ auto: e.target.checked }, e.target.checked ? 'UI tests now run by themselves' : 'UI tests no longer run by themselves')} />
+        <span><b>Run the UI test by itself when a pull request gets new commits</b><small className="muted">{c.auto
+          ? <>Starts 10 minutes after the last push to an issue’s pull request, once the test machine is free, and runs as {by}. A run that would need a deploy first only leaves a line in the issue’s Activity.</>
+          : <>Off: someone starts each UI test from the issue.</>}</small></span>
+      </label>
+    </div>
   )
 }
 

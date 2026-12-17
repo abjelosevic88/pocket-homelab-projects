@@ -165,6 +165,9 @@ func (s *Server) siblingFor(ctx context.Context, u *store.User, app PocketApp) (
 
 var siblingHTTP = &http.Client{Timeout: 15 * time.Second}
 
+// slowSiblingHTTP is for the calls that take longer over there (a file of a UI test's report).
+var slowSiblingHTTP = &http.Client{Timeout: 5 * time.Minute}
+
 func (sb *sibling) call(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
@@ -197,6 +200,18 @@ func (sb *sibling) call(ctx context.Context, method, path string, body, out any)
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 32<<20)).Decode(out)
+}
+
+// open asks the app for a file (anything, not JSON) and hands its answer
+// over as it is, whatever the status: the caller reads and closes the body.
+func (sb *sibling) open(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sb.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+sb.token)
+	req.Header.Set("User-Agent", "PocketProjects/"+Version)
+	return slowSiblingHTTP.Do(req)
 }
 
 // handleIntegrations lists the Pocket apps Projects connects to, with the

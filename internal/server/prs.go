@@ -282,7 +282,7 @@ func (s *Server) checkPRs(ctx context.Context, teamID, issueID int64) (checked, 
 		if tok == "" {
 			continue
 		}
-		state, title, head, err := githubPRState(ctx, tok, ref)
+		state, title, head, sha, err := githubPRState(ctx, tok, ref)
 		checked++
 		var meta map[string]any
 		_ = json.Unmarshal(p.Meta, &meta)
@@ -306,8 +306,23 @@ func (s *Server) checkPRs(ctx context.Context, teamID, issueID int64) (checked, 
 		if b, _ := meta["branch"].(string); b == "" && head != "" {
 			meta["branch"], noBranch = head, true // pasted links and adopted PRs come without one
 		}
+		// its head commit: a new one means new commits (the UI test may run by
+		// itself, ui_test_auto.go). The first one seen counts as "opened" only
+		// for a pull request attached just now, not for every old one.
+		known, _ := meta["head_sha"].(string)
+		newHead := sha != "" && sha != known
+		if newHead {
+			meta["head_sha"] = sha
+		}
+		opened := newHead && (known != "" || time.Since(store.ParseTime(p.CreatedAt)) < 30*time.Minute)
+		ready := p.State == "draft" && sha != "" // a draft that became ready for review
+		if branch, _ := meta["branch"].(string); state == "open" && branch != "" && (opened || ready) {
+			if is, err := s.store.GetIssue(ctx, *p.IssueID, 0); err == nil {
+				s.autoUITest(ctx, is, branch, sha)
+			}
+		}
 		if state == p.State {
-			if hadErr || noBranch {
+			if hadErr || noBranch || newHead {
 				p.Meta, _ = json.Marshal(meta)
 				_ = s.store.SaveAttachment(ctx, &p.Attachment)
 			}
@@ -346,11 +361,11 @@ func prClosesIssue(a store.Attachment, ident string) bool {
 	return ident != "" && strings.Contains(strings.ToLower(meta.Branch), strings.ToLower(ident))
 }
 
-// githubPRState asks GitHub: draft | open | merged | closed, the title and the head branch.
-func githubPRState(ctx context.Context, token string, ref prRef) (state, title, head string, err error) {
+// githubPRState asks GitHub: draft | open | merged | closed, the title, the head branch and its newest commit.
+func githubPRState(ctx context.Context, token string, ref prRef) (state, title, head, sha string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/repos/%s/%s/pulls/%d", githubAPI, url.PathEscape(ref.Owner), url.PathEscape(ref.Repo), ref.Number), nil)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -358,17 +373,17 @@ func githubPRState(ctx context.Context, token string, ref prRef) (state, title, 
 	req.Header.Set("User-Agent", "PocketProjects/"+Version)
 	res, err := prHTTP.Do(req)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return "", "", "", fmt.Errorf("GitHub refused the team's token (401)")
+		return "", "", "", "", fmt.Errorf("GitHub refused the team's token (401)")
 	case http.StatusForbidden, http.StatusNotFound:
-		return "", "", "", fmt.Errorf("GitHub answered %d: the token cannot read %s", res.StatusCode, ref.fullName())
+		return "", "", "", "", fmt.Errorf("GitHub answered %d: the token cannot read %s", res.StatusCode, ref.fullName())
 	default:
-		return "", "", "", fmt.Errorf("GitHub answered %d", res.StatusCode)
+		return "", "", "", "", fmt.Errorf("GitHub answered %d", res.StatusCode)
 	}
 	var pr struct {
 		Title  string `json:"title"`
@@ -377,10 +392,11 @@ func githubPRState(ctx context.Context, token string, ref prRef) (state, title, 
 		Draft  bool   `json:"draft"`
 		Head   struct {
 			Ref string `json:"ref"`
+			SHA string `json:"sha"`
 		} `json:"head"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&pr); err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	switch {
 	case pr.Merged:
@@ -392,5 +408,5 @@ func githubPRState(ctx context.Context, token string, ref prRef) (state, title, 
 	default:
 		state = "open"
 	}
-	return state, pr.Title, pr.Head.Ref, nil
+	return state, pr.Title, pr.Head.Ref, pr.Head.SHA, nil
 }
