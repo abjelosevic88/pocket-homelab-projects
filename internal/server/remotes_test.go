@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abjelosevic88/pocket-homelab-projects/internal/config"
 	"github.com/abjelosevic88/pocket-homelab-projects/internal/store"
 )
 
@@ -40,6 +41,17 @@ func TestConnectedInstance(t *testing.T) {
 		t.Fatalf("connection: %+v", rem)
 	}
 	base := "/r/" + strconv.FormatInt(rem.ID, 10) + "/api/v1"
+
+	// Each connection only receives its own display settings.
+	pair := config.FlagComparison{Development: "Dev", Production: "Live", DevelopmentLabel: "Preview"}
+	sA.cfg.FlagComparisons = map[int64]map[string]config.FlagComparison{
+		rem.ID: {"ATH": pair}, rem.ID + 1: {"OTHER": pair},
+	}
+	var connections []remoteOut
+	alex.do("GET", "/api/v1/remotes", nil, 200, &connections)
+	if len(connections) != 1 || len(connections[0].FlagComparisons) != 1 || connections[0].FlagComparisons["ATH"] != pair {
+		t.Fatal("wrong flag comparison for connection")
+	}
 
 	// everything else passes through, as the person over there
 	var boot struct {

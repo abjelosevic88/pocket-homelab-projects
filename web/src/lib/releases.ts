@@ -38,7 +38,7 @@ export interface FlagState {
 export interface FlagEnv { name: string; ref: string; files: string[]; prod: boolean }
 
 export interface FlagsView {
-  envs: (FlagEnv & { read_ref: string; read_at: string; error: string })[]
+  envs: (FlagEnv & { label?: string; read_ref: string; read_at: string; error: string })[]
   list: (FlagState & { issues: number[] })[]
 }
 

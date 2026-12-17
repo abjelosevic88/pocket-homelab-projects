@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, HOME_V1, REMOTE } from './api'
 import { useLive } from './app-context'
 
-export interface Remote { id: number; name: string; url: string; host: string; proxy: string; remote_user: string; unread: number; created_at: string; updated_at: string }
+export interface FlagComparison { development: string; production: string; development_label?: string }
+
+export interface Remote { flag_comparisons?: Record<string, FlagComparison>; id: number; name: string; url: string; host: string; proxy: string; remote_user: string; unread: number; created_at: string; updated_at: string }
 
 let cache: Promise<Remote[]> | null = null
 

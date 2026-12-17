@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { daysSince, flagWord, relDateTime, relDay, type FlagsView, type ShipRow } from '../lib/releases'
+import type { FlagComparison } from '../lib/remotes'
 import type { Team } from '../lib/types'
 import { Icon } from '../components/icons'
 import { copyText, errMsg, Spinner, useToast } from '../components/ui'
@@ -21,9 +22,26 @@ function displayName(key: string) {
   return name ? name[0].toUpperCase() + name.slice(1) : key
 }
 
+// Only the table compares this pair. Release decisions and issue editing
+// still use the complete set of environments supplied by the team.
+export function compareFlags(flags: FlagsView, pair?: FlagComparison): FlagsView {
+  if (!pair) return flags
+  const development = flags.envs.find(e => !e.prod && e.name === pair.development)
+  const production = flags.envs.find(e => e.prod && e.name === pair.production)
+  if (!development || !production) return flags
+  const list = flags.list.flatMap(f => {
+    const dev = f.envs[development.name] || 'unset'
+    const prod = f.envs[production.name] || 'unset'
+    if (dev === 'unset' && prod === 'unset') return []
+    const behind_since = dev === 'on' && prod !== 'on' ? f.changed[development.name] || f.behind_since : undefined
+    return [{ ...f, dev, prod, behind_since }]
+  })
+  return { envs: [{ ...development, label: pair.development_label }, production], list }
+}
+
 const limited = (f: Flag) => f.dev === 'on' && f.prod !== 'on'
 const envLabel = (env: FlagsView['envs'][number]) =>
-  env.prod && !/\bprod(uction)?\b/i.test(env.name) ? `${env.name} (live)` : env.name
+  env.prod && !/\bprod(uction)?\b/i.test(env.name) ? `${env.name} (live)` : env.label || env.name
 
 export default function FlagsPanel({ team, flags, byId, canRead, onRead }: Props) {
   const { toast } = useToast()
@@ -56,8 +74,8 @@ export default function FlagsPanel({ team, flags, byId, canRead, onRead }: Props
   const read = async () => {
     setReading(true)
     try {
-      const r = await api.post<{ flags: number }>(`${V1}/teams/${team.key}/releases/flags/read`, {})
-      toast(`Checked ${r.flags} flag${r.flags === 1 ? '' : 's'}`)
+      await api.post(`${V1}/teams/${team.key}/releases/flags/read`, {})
+      toast('Feature flags refreshed')
       onRead()
     } catch (e) { toast(errMsg(e), 'err') } finally { setReading(false) }
   }
@@ -105,9 +123,9 @@ export default function FlagsPanel({ team, flags, byId, canRead, onRead }: Props
         </button>}
       </div>
     </div>
-    {errors.length > 0 && <div className="callout danger" role="alert"><Icon name="alert" size={15} /><span>{errors.map(e => `${e.name}: ${e.error}`).join(' · ')}</span></div>}
+    {errors.length > 0 && <div className="callout danger" role="alert"><Icon name="alert" size={15} /><span>{errors.map(e => `${envLabel(e)}: ${e.error}`).join(' · ')}</span></div>}
     <p className="flag-caption">{showAge
-      ? 'These features aren’t live everywhere. Waiting time starts when a feature is turned on in development.'
+      ? 'These features are on in development but aren’t fully live yet. Waiting time starts when they’re turned on in development.'
       : 'Compare where each feature is on. Select a feature for its exact flag name and linked issues.'}</p>
     {!rows.length ? <div className="rel-empty" role="status">
       {!flags.list.length ? lastRead ? 'No feature flags found.' : 'Waiting for the first check.'

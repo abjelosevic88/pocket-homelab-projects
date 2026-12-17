@@ -24,6 +24,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/abjelosevic88/pocket-homelab-projects/internal/config"
 	"github.com/abjelosevic88/pocket-homelab-projects/internal/store"
 )
 
@@ -119,7 +120,8 @@ func (s *Server) withRemote(next http.Handler) http.Handler {
 
 type remoteOut struct {
 	store.Remote
-	Host string `json:"host"`
+	Host            string                           `json:"host"`
+	FlagComparisons map[string]config.FlagComparison `json:"flag_comparisons,omitempty"`
 }
 
 func outRemote(rem store.Remote) remoteOut {
@@ -139,7 +141,9 @@ func (s *Server) handleListRemotes(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]remoteOut, 0, len(list))
 	for _, rem := range list {
-		out = append(out, outRemote(rem))
+		item := outRemote(rem)
+		item.FlagComparisons = s.cfg.FlagComparisons[rem.ID]
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
