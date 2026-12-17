@@ -6,7 +6,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { api, V1 } from '../../lib/api'
 import { refreshDeployLive } from '../../lib/deploy-live'
 import { ago } from '../../lib/format'
-import type { DeployBranch, DeployCheck, DeployInfo, DeployRun, IssueDetail, ServerBranch, ServerInfo } from '../../lib/types'
+import type { DeployBranch, DeployCheck, DeployInfo, DeployRun, IssueDetail, ServerBranch, ServerInfo, UITest, UITestOutcome, UITestResult } from '../../lib/types'
 import { Icon } from '../icons'
 import { useCodeStart } from './CodeWithAI'
 import { errMsg, useToast } from '../ui'
@@ -35,6 +35,96 @@ function failureNote(run: DeployRun, where: string) {
     (tail ? `The end of the deploy log:\n\n\`\`\`\n${tail}\n\`\`\`\n\n` : '') +
     `Find the cause. If it is in the branch's code, fix it on \`${run.branch}\` (its existing checkout or worktree; do not make a new branch), test it, commit, push, and tell me to deploy again. ` +
     `If it is not in the code (the deploy machine, its database, secrets or network), say what is wrong and exactly what I should do.`
+}
+
+/** A finished UI test as the section shows it: the run followed here, or what the issue remembers of its last one. */
+interface TestView {
+  deployId: number; branch: string; sha: string; verdict: UITestOutcome; label: string; reason: string
+  result: UITestResult | null
+  /** the report on the test machine */
+  url: string
+  startedAt: string; finishedAt: string; auto: boolean
+}
+
+const TEST_WORD: Record<UITestOutcome, string> = { passed: 'Passed', look: 'Needs a look', failed: 'Failed', skipped: 'Not run' }
+/** green passed, amber needs a look, red failed, grey not run */
+const TEST_TONE: Record<UITestOutcome, string> = { passed: 'ok', look: 'look', failed: 'failed', skipped: 'none' }
+const CHECK_MARK = { met: '✓', not_met: '✗', unchecked: '?' } as const
+const SCREEN_WORD = { ok: 'OK', problem: 'Problem', unsure: 'Not sure' } as const
+const COUNT_WORDS: [string, string][] = [['pages', 'pages looked at'], ['pages_changed', 'changed'], ['screens', 'screens of the change'], ['tests_passed', 'tests passed'], ['tests_failed', 'tests failed']]
+
+const outcomeOf = (run: DeployRun): UITestOutcome | '' => run.outcome || run.result?.outcome || ''
+
+function testOfRun(run: DeployRun, verdict: UITestOutcome): TestView {
+  return { deployId: run.id, branch: run.branch, sha: run.sha, verdict, label: run.result?.label || TEST_WORD[verdict], reason: run.result?.reason || (verdict === 'passed' ? '' : run.error),
+    result: run.result || null, url: run.url, startedAt: run.started_at, finishedAt: run.finished_at, auto: false }
+}
+
+function testOfStored(t: UITest): TestView | null {
+  if (!t.verdict) return null
+  return { deployId: t.deploy_id, branch: t.branch, sha: t.sha, verdict: t.verdict, label: t.label || TEST_WORD[t.verdict], reason: t.reason, result: t.result,
+    url: t.url, startedAt: t.started_at, finishedAt: t.finished_at || '', auto: t.auto }
+}
+
+/** The report through Pocket Projects, for anyone who may read the issue (file: one of its files, e.g. a picture). */
+const reportPath = (issueId: number, deployId: number, file = '') =>
+  `${V1}/issues/${issueId}/deploy/${deployId}/report${file ? `?path=${encodeURIComponent(file)}` : ''}`
+
+/** What the agent is asked after a UI test that failed or needs a look: what it found, and to fix the branch or say why it is fine. */
+function testNote(t: TestView, where: string, report: string, log = '') {
+  const r = t.result
+  const bad = (r?.criteria || []).filter(c => c.verdict !== 'met')
+  const screens = (r?.screens || []).filter(x => x.verdict === 'problem' || x.verdict === 'unsure')
+  const tail = log.trim().split('\n').slice(-60).join('\n')
+  const list = (title: string, lines: string[]) => lines.length ? `${title}\n${lines.map(l => `- ${l}`).join('\n')}\n\n` : ''
+  return `The UI test of \`${t.branch}\`${t.sha ? ` (${t.sha.slice(0, 8)})` : ''} on ${where} ${t.verdict === 'look' ? 'passed, but needs a look' : 'failed'}: ${t.reason || 'no reason given'}.\n\n` +
+    list('To look at:', r?.look || []) +
+    list('Checks that are not met or could not be checked:', bad.map(c => `${c.verdict === 'not_met' ? 'not met' : 'not checked'}: ${c.text}${c.notes ? ` (${c.notes})` : ''}`)) +
+    list('Screens to look at:', screens.map(x => `${x.title} (${x.verdict === 'problem' ? 'problem' : 'not sure'})${x.notes ? `: ${x.notes}` : ''}`)) +
+    list('Changes nothing in the branch explains:', r?.unexpected || []) +
+    (report ? `Its report (screenshots, the checks, logs): ${report}\n` : '') + (r?.dir ? `The report's files on the test machine: ${r.dir}\n` : '') + (report || r?.dir ? '\n' : '') +
+    (tail ? `The end of its log:\n\n\`\`\`\n${tail}\n\`\`\`\n\n` : '') +
+    (t.verdict === 'look'
+      ? `Go through each point. Where the branch's code causes it, fix it on \`${t.branch}\` (its existing checkout or worktree; do not make a new branch), test it, commit, push, and tell me to run the UI test again. ` +
+        `Where it is fine as it is, or not in the code (the test machine, its data, the test itself), say why.`
+      : `Find the cause. If the deploy failed or a page broke because of the branch's code, fix it on \`${t.branch}\` (its existing checkout or worktree; do not make a new branch), test it, commit, push, and tell me to run the UI test again. ` +
+        `If it is not in the code (the test machine, its data, the test itself), say what is wrong and exactly what I should do.`)
+}
+
+/** What a UI test found, opened under its line: what changed, the checks, the screens, what nobody expected. */
+function TestFound({ t, file }: { t: TestView; file?: (path: string) => string }) {
+  const r = t.result
+  const counts = COUNT_WORDS.filter(([k]) => typeof r?.counts?.[k] === 'number').map(([k, w]) => `${r!.counts![k]} ${w}`)
+  if (!r || !(r.summary?.length || r.criteria?.length || r.screens?.length || r.unexpected?.length || r.look?.length || r.not_covered?.length || counts.length)) {
+    return <div className="dp-found"><p className="muted small">Nothing more was written down for this run. The report has the details.</p></div>
+  }
+  return (
+    <div className="dp-found">
+      {r.headline && !t.reason.includes(r.headline) && <p className="small">{r.headline}</p>}
+      {!!r.look?.length && <div><h5>To look at</h5><ul>{r.look.map((l, i) => <li key={i}>{l}</li>)}</ul></div>}
+      {!!r.summary?.length && <div><h5>What changed</h5><ul>{r.summary.map((l, i) => <li key={i}>{l}</li>)}</ul></div>}
+      {!!r.criteria?.length && <div><h5>Checks</h5>
+        <ul className="dp-checks">{r.criteria.map((c, i) => {
+          const v = c.verdict && c.verdict in CHECK_MARK ? c.verdict : 'unchecked'
+          return <li key={i} className={v}><span className="dp-mark" title={v === 'met' ? 'Met' : v === 'not_met' ? 'Not met' : 'Not checked'}>{CHECK_MARK[v]}</span>
+            <span>{c.text}{c.notes ? <small className="muted"> — {c.notes}</small> : null}</span></li>
+        })}</ul></div>}
+      {!!r.screens?.length && <div><h5>Screens</h5>
+        <ul className="dp-screens">{r.screens.map((x, i) => {
+          const v = x.verdict && x.verdict in SCREEN_WORD ? x.verdict : 'ok'
+          return <li key={i}>
+            {x.image && file && <a className="dp-shot" href={file(x.image)} target="_blank" rel="noreferrer" title={`Open the picture of ${x.title}`}>
+              <img src={file(x.image)} alt={x.title} loading="lazy" /></a>}
+            <span className="dp-main"><span><b>{x.title}</b> <span className={`dp-verdict ${v}`}>{SCREEN_WORD[v]}</span></span>
+              {x.notes ? <small className="muted">{x.notes}</small> : null}
+              {x.before && file && <small><a href={file(x.before)} target="_blank" rel="noreferrer">How it looked before</a></small>}</span>
+          </li>
+        })}</ul></div>}
+      {!!r.unexpected?.length && <div><h5>Unexpected changes</h5><ul>{r.unexpected.map((l, i) => <li key={i}>{l}</li>)}</ul></div>}
+      {!!r.not_covered?.length && <div><h5>Not shown by the test</h5><ul className="muted">{r.not_covered.map((l, i) => <li key={i}>{l}</li>)}</ul></div>}
+      {!!counts.length && <p className="muted small">{counts.join(' · ')}</p>}
+    </div>
+  )
 }
 
 function elapsed(from: string, to?: string) {
@@ -140,6 +230,7 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
   const [run, setRun] = useState<DeployRun | null>(null) // the deploy followed here (live log)
   const [starting, setStarting] = useState('')
   const [showLog, setShowLog] = useState(false)
+  const [found, setFound] = useState(0) // the UI test whose findings are open (its run's id)
   const [, tick] = useState(0)
   const logRef = useRef<HTMLPreElement>(null)
   const server = useServerBranches(issue.team.key, !!info?.configured && !info.branches?.length)
@@ -151,6 +242,10 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
     if (latest && (latest.status === 'running' || latest.ref === issue.identifier) && (!run || run.id !== latest.id || run.status === 'running' && latest.status !== 'running')) setRun(latest)
   }, [latest?.id, latest?.status]) // eslint-disable-line react-hooks/exhaustive-deps
   const running = run?.status === 'running'
+  // a UI test Pocket Projects remembers has its report here, for everyone; another one only on the test machine
+  const infoRef = useRef(info)
+  infoRef.current = info
+  const reportOf = (deployId: number, fallback: string) => infoRef.current?.ui_tests?.some(t => t.deploy_id === deployId) ? reportPath(issue.id, deployId) : fallback
   useEffect(() => {
     if (!running || !run) return
     const t = window.setInterval(() => {
@@ -160,8 +255,13 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
         if (d.status !== 'running') {
           reload(); refreshDeployLive()
           if (d.test) {
-            toast(d.status === 'ok' ? `UI test passed: ${d.branch}` : `UI test failed: ${d.error}`, d.status === 'ok' ? undefined : 'err',
-              d.url ? { label: 'Report', run: () => { window.open(d.url, '_blank', 'noopener') } } : undefined)
+            const o = outcomeOf(d)
+            const why = d.result?.reason || d.error
+            const report = reportOf(d.id, d.url)
+            toast(o === 'look' ? 'UI test: needs a look' : o === 'skipped' ? `UI test not run${why ? `: ${why}` : ''}` : o === 'failed' ? `UI test failed${why ? `: ${why}` : ''}`
+              : o === 'passed' ? 'UI test passed' : d.status === 'ok' ? `UI test passed: ${d.branch}` : `UI test failed: ${d.error}`,
+              o === 'failed' || (!o && d.status !== 'ok') ? 'err' : undefined,
+              report ? { label: 'Report', run: () => { window.open(report, '_blank', 'noopener') } } : undefined)
           } else {
             toast(d.status === 'ok' ? `Deployed ${d.branch}${d.host_name ? ` to ${d.host_name}` : ''}` : `Deploy failed: ${d.error}`, d.status === 'ok' ? undefined : 'err',
               d.status === 'ok' && d.url ? { label: 'Open', run: () => { window.open(d.url, '_blank', 'noopener') } } : undefined)
@@ -180,6 +280,15 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
   const branches = info.branches?.length ? info.branches : (server || []).filter(b => b.issue?.identifier === issue.identifier).map(toDeployBranch)
   const where = info.host_name || 'the deploy server'
   const liveSha = cur && info.live?.live ? cur.sha : ''
+  // the issue's last UI test: the run followed here when it says what it found, else what the issue remembers
+  const done = run && run.status !== 'running' && ours ? run : null
+  const stored = info.ui_test && info.ui_test.status !== 'running' ? info.ui_test : null
+  const doneOutcome = done?.test ? outcomeOf(done) : ''
+  const test: TestView | null = done && doneOutcome ? testOfRun(done, doneOutcome)
+    : stored && !(done?.test && done.id >= stored.deploy_id) && !(running && ours && run?.test) ? testOfStored(stored) : null
+  const testKnown = !!test && !!info.ui_tests?.some(t => t.deploy_id === test.deployId)
+  const testReport = test ? reportOf(test.deployId, test.url) : ''
+  const testRun = test && run && run.id === test.deployId ? run : null
 
   const start = async (b: DeployBranch, mode: DeployMode = 'deploy') => {
     setStarting(mode === 'test' ? `${b.branch}#test` : b.branch)
@@ -233,7 +342,7 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
             title={running ? 'A deploy is running; one at a time' : `Put ${pick.trim() || 'the branch'} on ${where}`} onClick={() => start(pickBranch(pick))}>
             <Icon name="upload" size={13} />{starting ? 'Starting…' : 'Deploy'}</button>}
         </div>}
-        {run && run.status !== 'running' && ours && (
+        {run && run.status !== 'running' && ours && test?.deployId !== run.id && (
           <div className={`dp-run ${run.status}`}>
             <span className={`cc-state ${run.status}`}>{run.test ? (run.status === 'ok' ? 'UI test passed' : 'UI test failed') : run.status === 'ok' ? 'Deployed' : 'Failed'}</span>
             <span className="ellipsis muted small"><span className="mono">{run.branch}</span>{run.sha ? <> @ <span className="mono">{short(run.sha)}</span></> : null} · took {elapsed(run.started_at, run.finished_at)}, {ago(run.finished_at)}
@@ -245,6 +354,26 @@ export function IssueDeploy({ issue, deploy, onFixStarted = () => {} }: { issue:
               <Icon name="eye" size={13} />Report</a>}
             {!run.test && run.status === 'ok' && run.url && <a className="btn ghost sm" href={run.url} target="_blank" rel="noreferrer"><Icon name="external" size={13} />Open</a>}
             {run.mine && <button type="button" className="btn ghost sm" onClick={() => setShowLog(v => !v)}>{showLog ? 'Hide log' : 'Log'}</button>}
+          </div>
+        )}
+        {test && (
+          <div className={`dp-test ${TEST_TONE[test.verdict]}`}>
+            <div className="dp-run">
+              <span className={`cc-state ${TEST_TONE[test.verdict]}`}>UI test: {test.label}</span>
+              <span className="ellipsis muted small"><span className="mono">{test.branch}</span>{test.sha ? <> @ <span className="mono">{short(test.sha)}</span></> : null}
+                {test.finishedAt ? <> · {ago(test.finishedAt)}</> : null}{test.auto ? ' · ran by itself' : ''}</span>
+              <span className="spacer" style={{ flex: 1 }} />
+              {(test.verdict === 'failed' || test.verdict === 'look') && info.can_deploy && <button type="button" className="btn sm" disabled={fix.busy}
+                title={test.verdict === 'look' ? 'The agent goes through what the test found, then fixes the branch or says why it is fine' : 'The agent reads what failed and the report, then fixes the branch or tells you what to do'}
+                onClick={() => fix.start('deploy', testNote(test, where, test.url || (testKnown ? location.origin + testReport : ''), testRun?.log || ''))}><Icon name="sparkles" size={13} />Fix with agent</button>}
+              {testReport && <a className={`btn sm${test.verdict === 'passed' ? ' primary' : ''}`} href={testReport} target="_blank" rel="noreferrer" title="What the change did, before and after screenshots, the checks and logs">
+                <Icon name="eye" size={13} />Report</a>}
+              <button type="button" className="btn ghost sm" aria-expanded={found === test.deployId} onClick={() => setFound(found === test.deployId ? 0 : test.deployId)}>
+                {found === test.deployId ? 'Hide' : 'Details'}<Icon name={found === test.deployId ? 'chevron-up' : 'chevron-down'} size={13} /></button>
+              {testRun?.mine && <button type="button" className="btn ghost sm" onClick={() => setShowLog(v => !v)}>{showLog ? 'Hide log' : 'Log'}</button>}
+            </div>
+            {test.reason && <div className="dp-reason">{test.reason}</div>}
+            {found === test.deployId && <TestFound t={test} file={testKnown ? f => reportPath(issue.id, test.deployId, f) : undefined} />}
           </div>
         )}
         {run && run.mine && showLog && <pre ref={logRef} className="dp-log">{[run.note, run.log].filter(Boolean).join('\n').trim() || 'Nothing printed yet…'}</pre>}

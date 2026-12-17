@@ -560,6 +560,8 @@ type shipRow struct {
 	PRs          int        `json:"prs"`                // pull requests linked (its own and its sub-issues')
 	Next         bool       `json:"next"`               // merged on the development branch, not on production yet
 	MoreSince    string     `json:"more_since"`         // live in this version already, with more work merged since (Next)
+	// Its newest finished UI test (ui_tests.go); shown, never a tick: nothing is signed off by it.
+	UITest *uiTestBrief `json:"ui_test,omitempty"`
 
 	isEpic   bool
 	ownRel   *int64
@@ -769,6 +771,7 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		}
 	}
 	s.fillFlags(ctx, teamID, out)
+	s.fillUITests(ctx, out)
 	return out, nil
 }
 

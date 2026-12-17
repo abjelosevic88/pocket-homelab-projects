@@ -61,6 +61,9 @@ type epicView struct {
 	Testers      []int64                   `json:"testers"`       // the team's user testers (none = any member signs user testing off)
 	CanSign      bool                      `json:"can_sign"`      // the viewer may sign the next step off
 	CanEdit      bool                      `json:"can_edit"`
+	// UITests: its done issues by their newest UI test (teams that run UI
+	// tests; an information line, no sign-off follows from it).
+	UITests *store.UITestCounts `json:"ui_tests,omitempty"`
 }
 
 func dayOf(s string) (time.Time, bool) {
@@ -178,7 +181,34 @@ func (s *Server) roadmapViews(ctx context.Context, a *access, teamIDs []int64, o
 		v.CanSign = v.CanEdit && v.Next != "" && (v.Next != "user_testing" || len(v.Testers) == 0 || slices.Contains(v.Testers, a.uid))
 		out = append(out, v)
 	}
+	s.epicUITests(ctx, out)
 	return out, nil
+}
+
+// epicUITests counts each epic's done issues by their newest UI test, for
+// the teams that run UI tests.
+func (s *Server) epicUITests(ctx context.Context, list []*epicView) {
+	uses := map[int64]bool{}
+	var ids []int64
+	for _, v := range list {
+		on, ok := uses[v.TeamID]
+		if !ok {
+			on = s.store.TeamHasUITests(ctx, v.TeamID)
+			uses[v.TeamID] = on
+		}
+		if on && v.Done > 0 {
+			ids = append(ids, v.ID)
+		}
+	}
+	counts, err := s.store.EpicUITestCounts(ctx, ids)
+	if err != nil {
+		return
+	}
+	for _, v := range list {
+		if c, ok := counts[v.ID]; ok {
+			v.UITests = &c
+		}
+	}
 }
 
 // epicViewOf is one epic worked out for the viewer (nil when it isn't an epic).

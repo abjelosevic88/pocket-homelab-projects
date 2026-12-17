@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,6 +53,7 @@ type gitPayload struct {
 		State   string `json:"state"`
 		Head    struct {
 			Ref string `json:"ref"`
+			SHA string `json:"sha"`
 		} `json:"head"`
 		User struct {
 			Login string `json:"login"`
@@ -133,7 +135,7 @@ func (s *Server) handleGitHook(w http.ResponseWriter, r *http.Request) {
 			if is == nil {
 				continue
 			}
-			meta, _ := json.Marshal(map[string]any{"number": p.Number, "branch": pr.Head.Ref, "repo": p.Repository.FullName, "author": pr.User.Login})
+			meta, _ := json.Marshal(map[string]any{"number": p.Number, "branch": pr.Head.Ref, "repo": p.Repository.FullName, "author": pr.User.Login, "head_sha": pr.Head.SHA})
 			s.attachGit(ctx, is, &store.Attachment{Kind: "pull_request", Title: pr.Title, Subtitle: p.Repository.FullName + " #" + strconv.Itoa(p.Number) + " · " + state,
 				URL: pr.HTMLURL, ExtApp: "git", ExtID: pr.HTMLURL, State: state, Meta: meta})
 			linked++
@@ -142,6 +144,10 @@ func (s *Server) handleGitHook(w http.ResponseWriter, r *http.Request) {
 				s.gitComplete(ctx, who, is, "git", pr.HTMLURL)
 			case state == "open" && (p.Action == "opened" || p.Action == "reopened" || p.Action == "ready_for_review"):
 				s.gitMove(ctx, who, is, "review")
+			}
+			// opened, or new commits ("synchronize" on GitHub, "synchronized" on Forgejo / Gitea): its UI test, for teams that run it by itself
+			if state == "open" && slices.Contains([]string{"opened", "reopened", "ready_for_review", "synchronize", "synchronized"}, p.Action) {
+				s.autoUITest(ctx, is, pr.Head.Ref, pr.Head.SHA)
 			}
 		}
 	default:
@@ -193,7 +199,7 @@ func (s *Server) issueOfTeam(ctx context.Context, team *store.Team, ident string
 // attachGit adds or refreshes a commit / pull request on an issue.
 func (s *Server) attachGit(ctx context.Context, is *store.Issue, att *store.Attachment) {
 	if old, err := s.store.FindAttachment(ctx, is.ID, att.ExtApp, att.ExtID); err == nil {
-		old.Title, old.Subtitle, old.State, old.Meta = att.Title, att.Subtitle, att.State, keepWaiting(old.Meta, att.Meta)
+		old.Title, old.Subtitle, old.State, old.Meta = att.Title, att.Subtitle, att.State, keepHead(old.Meta, keepWaiting(old.Meta, att.Meta))
 		if att.URL != "" {
 			old.URL = att.URL
 		}
@@ -252,6 +258,25 @@ func keepWaiting(old, fresh json.RawMessage) json.RawMessage {
 		n = map[string]any{}
 	}
 	n[waitsForSubIssues] = true
+	out, _ := json.Marshal(n)
+	return out
+}
+
+// keepHead carries a pull request's head commit over when the fresh meta
+// does not say it (prs.go notices new commits by comparing it).
+func keepHead(old, fresh json.RawMessage) json.RawMessage {
+	var o, n map[string]any
+	if json.Unmarshal(old, &o) != nil {
+		return fresh
+	}
+	sha, _ := o["head_sha"].(string)
+	if sha == "" || json.Unmarshal(fresh, &n) != nil || n == nil {
+		return fresh
+	}
+	if cur, _ := n["head_sha"].(string); cur != "" {
+		return fresh
+	}
+	n["head_sha"] = sha
 	out, _ := json.Marshal(n)
 	return out
 }

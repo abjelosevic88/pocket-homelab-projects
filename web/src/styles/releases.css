@@ -180,6 +180,13 @@
 .rel-where, .rel-chip { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; font-size: 13px; color: var(--text-2); }
 .rel-where { margin-top: 6px; }
 .rel-chip { gap: 4px; max-width: 100%; }
+/* the issue's newest UI test: shown, never a tick */
+.rel-subject a.rel-uitest { font-size: 12px; font-weight: 600; line-height: 18px; padding: 0 7px; border-radius: 999px; white-space: nowrap; text-decoration: none;
+  color: var(--text-2); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.rel-subject a.rel-uitest.passed { color: var(--green-ink); background: color-mix(in srgb, var(--green-ink) 11%, transparent); }
+.rel-subject a.rel-uitest.look { color: var(--warning); background: var(--warning-soft); }
+.rel-subject a.rel-uitest.failed { color: var(--danger); background: var(--danger-soft, color-mix(in srgb, var(--danger) 12%, transparent)); }
+.rel-subject a.rel-uitest:hover { filter: brightness(.95); }
 .rel-status { grid-column: 2; display: grid; gap: 3px; font-size: 13px; font-weight: 500; color: var(--text-2); }
 .rel-action { grid-column: 3; justify-self: end; }
 .rel-expand { grid-column: 4; color: var(--text-2); }

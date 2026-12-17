@@ -53,6 +53,10 @@ func apiServerCore(t *testing.T, coreURL string) (*Server, http.Handler) {
 	if err := s.core.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// background work a request starts (following a UI test) ends with the test
+	bg, stop := context.WithCancel(context.Background())
+	s.bg = bg
+	t.Cleanup(stop)
 	return s, s.Router()
 }
 

@@ -127,6 +127,8 @@ export function EpicPlanBox({ plan, today, onChanged, header, openLink }: { plan
               <span className="grow">
                 <span className="ep-l">{STEP_LABEL[s]}</span>
                 <span className="ep-s">{so ? <>{so.by ? personName(app.person(so.by)) : 'Pocket Projects'} · {ago(so.at)}</> : s === 'user_testing' && e.testing_day > 0 ? <>Day {e.testing_day} of {e.test_days} · until {shortDate(e.testing_until)}</> : STEP_WHO[s]}</span>
+                {s === 'ai_testing' && e.ui_tests && <span className="ep-s" title="The newest UI test of each done issue of this epic. For information: it signs nothing off.">
+                  UI tests: {e.ui_tests.passed} passed · {e.ui_tests.look} need a look · {e.ui_tests.failed} failed · {e.ui_tests.not_run} not run</span>}
               </span>
               {isNext && e.can_sign && <button type="button" className={`btn sm ${s === 'launch' ? 'primary' : ''}`} disabled={busy} onClick={() => sign(s)}>{STEP_DO[s]}</button>}
               {isNext && !e.can_sign && can && s === 'user_testing' && <span className="faint small">Testers sign this off</span>}

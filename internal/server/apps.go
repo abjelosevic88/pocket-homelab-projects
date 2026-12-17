@@ -209,6 +209,18 @@ func (sb *sibling) callWith(ctx context.Context, client *http.Client, method, pa
 	return json.NewDecoder(io.LimitReader(res.Body, 32<<20)).Decode(out)
 }
 
+// open asks the app for a file (anything, not JSON) and hands its answer
+// over as it is, whatever the status: the caller reads and closes the body.
+func (sb *sibling) open(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sb.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+sb.token)
+	req.Header.Set("User-Agent", "PocketProjects/"+Version)
+	return slowSiblingHTTP.Do(req)
+}
+
 // handleIntegrations lists the Pocket apps Projects connects to, with the
 // person's mode and whether the connection works right now.
 func (s *Server) handleIntegrations(w http.ResponseWriter, r *http.Request) {

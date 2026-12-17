@@ -33,6 +33,7 @@ func (s *Server) jobs(ctx context.Context) {
 			lastPRs = now
 		}
 		s.recurringJob(ctx)
+		s.uiTestQueueJob(ctx, now) // UI tests that start by themselves (ui_test_auto.go)
 		s.dueJob(ctx, now)
 		if now.Sub(lastHourly) >= time.Hour {
 			s.updateReminderJob(ctx, now)

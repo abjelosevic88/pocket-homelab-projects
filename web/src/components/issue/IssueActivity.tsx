@@ -44,6 +44,7 @@ function historyIcon(f: string): string {
   if (f === 'tested' || f === 'users_told' || f === 'user_tested') return 'check-circle'
   if (f === 'handed_over') return 'users'
   if (f === 'feature_flag') return 'flag'
+  if (f === 'ui_test') return 'eye'
   if (f === 'requested_by') return 'users'
   return 'edit'
 }
@@ -96,6 +97,12 @@ export function historySentence(h: History, isMe: (id: number | null) => boolean
     case 'git_pull_request': return <>linked the pull request <B>{to}</B></>
     case 'waits_for_sub_issues': return <>kept the issue open after <B>{h.to_value}</B>: it goes to Done when {h.to_label === '1' ? 'its last sub-issue is' : `its ${h.to_label} open sub-issues are`} done</>
     case 'deploy': return <>deployed <B>{to}</B></>
+    case 'ui_test': {
+      const branch = h.from_label
+      if (h.to_value === 'skipped') return h.from_value === 'auto' ? <>did not run the UI test{branch ? <> of <B>{branch}</B></> : null} by itself: it needs a deploy. Start it from the issue</>
+        : <>did not run the UI test{branch ? <> of <B>{branch}</B></> : null}</>
+      return <>ran the UI test{branch ? <> of <B>{branch}</B></> : null}: <B>{h.to_value === 'passed' ? 'passed' : h.to_value === 'look' ? 'needs a look' : 'failed'}</B></>
+    }
     case 'released': return <>shipped it to production in <B>{to}</B></>
     case 'tested': return h.to_value === '1' ? (h.actor_app === 'checks' ? <>marked it as engineer tested: {h.to_label || 'its checks passed'}</> : <>marked it as tested</>) : <>took back Tested</>
     case 'handed_over': return h.to_value === '1' ? <>handed it over to the user testers</> : <>took it back from user testing</>

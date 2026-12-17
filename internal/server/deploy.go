@@ -93,6 +93,7 @@ func (s *Server) handleIssueDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["can_deploy"] = s.accessOf(r).check(is.TeamID, needWrite) == nil
+	s.addUITests(ctx, is, out) // its UI tests so far (ui_tests.go)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -123,17 +124,70 @@ func (s *Server) prBranches(ctx context.Context, issueID int64) []string {
 	return out
 }
 
+// deployStart is what starting a deploy asks for.
+type deployStart struct {
+	Branch string `json:"branch"`
+	// MergeBase: merge the default branch (e.g. development) in and push first
+	MergeBase bool `json:"merge_base"`
+	// Quick: the project's quick redeploy instead of the deploy
+	Quick bool `json:"quick"`
+	// Test: the project's UI test (deploys the branch and tests it; ends with a report)
+	Test bool `json:"test"`
+	// Auto: started by itself (a pull request got new commits), never by a request
+	Auto bool `json:"-"`
+}
+
+// deployBody is what Pocket AI is asked to start. A UI test also gets the
+// issue written out (ref_text), so it knows what the change is for; teamIDs
+// are the teams whose sub-issues the person starting it may see.
+func (s *Server) deployBody(ctx context.Context, is *store.Issue, teamIDs []int64, host int64, cwd string, in deployStart) map[string]any {
+	body := map[string]any{"host_id": host, "cwd": cwd, "source": "projects", "ref": is.Identifier, "branch": in.Branch,
+		"ref_url": s.cfg.BaseURL + "/issue/" + is.Identifier, "ref_label": is.Title, "merge_base": in.MergeBase, "quick": in.Quick, "test": in.Test}
+	if in.Test {
+		body["ref_text"] = s.uiTestRefText(ctx, is, teamIDs)
+	}
+	if in.Auto {
+		body["auto"] = true
+	}
+	return body
+}
+
+// deployStarted writes a started deploy into the issue's Activity; a UI test
+// is remembered and followed until it finishes (ui_tests.go).
+func (s *Server) deployStarted(ctx context.Context, is *store.Issue, uid int64, in deployStart, raw map[string]any) *aiDeploy {
+	d := deployOf(raw)
+	if d == nil {
+		d = &aiDeploy{}
+	}
+	hostName, _ := raw["host_name"].(string)
+	label := d.Branch
+	if in.Quick {
+		label += " (quick)"
+	}
+	if in.Test && in.Auto {
+		label += " (UI test, by itself)"
+	} else if in.Test {
+		label += " (UI test)"
+	}
+	if hostName != "" {
+		label += " to " + hostName
+	}
+	deployLiveByUser.Range(func(k, _ any) bool { deployLiveByUser.Delete(k); return true }) // the slot is everyone's
+	h := store.History{IssueID: &is.ID, ActorID: ptr(uid), Field: "deploy", ToValue: strconv.FormatInt(d.ID, 10), ToLabel: label}
+	if in.Auto {
+		h.ActorID, h.ActorApp = nil, "ai"
+	}
+	_ = s.store.AddHistory(ctx, h)
+	if in.Test {
+		s.uiTestStarted(ctx, is, d, uid, in.Auto)
+	}
+	s.send(ctx, change{Kind: "issue", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}})
+	return d
+}
+
 func (s *Server) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	var in struct {
-		Branch string `json:"branch"`
-		// MergeBase: merge the default branch (e.g. development) in and push first
-		MergeBase bool `json:"merge_base"`
-		// Quick: the project's quick redeploy instead of the deploy
-		Quick bool `json:"quick"`
-		// Test: the project's UI test (deploys the branch and tests it; ends with a report)
-		Test bool `json:"test"`
-	}
+	var in deployStart
 	if err := decode(r, &in); err != nil || in.Branch == "" {
 		writeErr(w, http.StatusBadRequest, "pick the branch to deploy")
 		return
@@ -157,36 +211,12 @@ func (s *Server) handleStartDeploy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	var d struct {
-		ID       int64  `json:"id"`
-		Branch   string `json:"branch"`
-		HostName string `json:"host_name"`
-	}
-	body := map[string]any{"host_id": host, "cwd": cwd, "source": "projects", "ref": is.Identifier, "branch": in.Branch,
-		"ref_url": s.cfg.BaseURL + "/issue/" + is.Identifier, "ref_label": is.Title, "merge_base": in.MergeBase, "quick": in.Quick, "test": in.Test}
 	var raw map[string]any
-	if err := sb.call(ctx, http.MethodPost, "/api/v1/link/deploys", body, &raw); err != nil {
+	if err := sb.call(ctx, http.MethodPost, "/api/v1/link/deploys", s.deployBody(ctx, is, s.accessOf(r).ids(), host, cwd, in), &raw); err != nil {
 		aiFail(w, err)
 		return
 	}
-	if v, ok := raw["id"].(float64); ok {
-		d.ID = int64(v)
-	}
-	d.Branch, _ = raw["branch"].(string)
-	d.HostName, _ = raw["host_name"].(string)
-	label := d.Branch
-	if in.Quick {
-		label += " (quick)"
-	}
-	if in.Test {
-		label += " (UI test)"
-	}
-	if d.HostName != "" {
-		label += " to " + d.HostName
-	}
-	deployLiveByUser.Range(func(k, _ any) bool { deployLiveByUser.Delete(k); return true }) // the slot is everyone's
-	_ = s.store.AddHistory(ctx, store.History{IssueID: &is.ID, ActorID: ptr(me(r)), Field: "deploy", ToValue: strconv.FormatInt(d.ID, 10), ToLabel: label})
-	s.send(ctx, change{Kind: "issue", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}})
+	s.deployStarted(context.WithoutCancel(ctx), is, me(r), in, raw)
 	writeJSON(w, http.StatusCreated, raw)
 }
 
@@ -228,7 +258,8 @@ func (s *Server) handleDeployCheck(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetDeploy(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if _, err := s.loadIssue(r, s.accessOf(r), chi.URLParam(r, "ref"), needRead); err != nil {
+	is, err := s.loadIssue(r, s.accessOf(r), chi.URLParam(r, "ref"), needRead)
+	if err != nil {
 		s.fail(w, err, "issue")
 		return
 	}
@@ -246,6 +277,9 @@ func (s *Server) handleGetDeploy(w http.ResponseWriter, r *http.Request) {
 	if err := sb.call(ctx, http.MethodGet, "/api/v1/link/deploys/"+strconv.FormatInt(id, 10), nil, &out); err != nil {
 		aiFail(w, err)
 		return
+	}
+	if d := deployOf(out); d != nil && d.ID == id {
+		s.uiTestSeen(context.WithoutCancel(ctx), is, d) // a finished UI test is filled in on the issue right away
 	}
 	writeJSON(w, http.StatusOK, out)
 }
