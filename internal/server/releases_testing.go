@@ -32,7 +32,7 @@ func init() {
 
 // testInfo: how long an issue has waited for its user test.
 type testInfo struct {
-	Since string `json:"since"`  // when the engineer tested it
+	Since string `json:"since"`  // when the engineer tested it or it was handed over, whichever came first
 	Day   int    `json:"day"`    // day 1 = the day it was tested
 	Days  int    `json:"days"`   // the team's testing days
 	DueBy string `json:"due_by"` // the last day to test it (YYYY-MM-DD)
@@ -44,12 +44,17 @@ type testInfo struct {
 var testNow = time.Now
 
 // testInfo answers nil unless the issue waits for a user test: the team tests
-// with users, the engineer tested it, no user tester did, users weren't told.
+// with users, the engineer tested it or it was handed over to the testers (or
+// its epic was), no user tester did, users weren't told.
 func (s *Server) testInfo(st releaseSettings, x *shipRow) *testInfo {
-	if x == nil || !st.userTesting() || x.TestedAt == nil || x.UserTestedAt != nil || x.ToldAt != nil || x.isEpic || (x.NoRelease && x.ReleaseID == nil) {
+	if x == nil || !st.userTesting() || (x.TestedAt == nil && x.HandedOverAt == nil) || x.UserTestedAt != nil || x.ToldAt != nil || x.isEpic || (x.NoRelease && x.ReleaseID == nil) {
 		return nil
 	}
-	at, err := time.Parse(time.RFC3339Nano, *x.TestedAt)
+	since := x.TestedAt
+	if since == nil || (x.HandedOverAt != nil && *x.HandedOverAt < *since) {
+		since = x.HandedOverAt
+	}
+	at, err := time.Parse(time.RFC3339Nano, *since)
 	if err != nil {
 		return nil
 	}
@@ -63,7 +68,7 @@ func (s *Server) testInfo(st releaseSettings, x *shipRow) *testInfo {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	day := int(today.Sub(day0).Hours()/24+0.5) + 1
 	days := st.TestDays
-	return &testInfo{Since: *x.TestedAt, Day: day, Days: days, DueBy: day0.AddDate(0, 0, days-1).Format("2006-01-02"),
+	return &testInfo{Since: *since, Day: day, Days: days, DueBy: day0.AddDate(0, 0, days-1).Format("2006-01-02"),
 		Soon: day >= days-1 && day <= days, Late: day > days}
 }
 
@@ -106,7 +111,7 @@ func (s *Server) remindTesters(ctx context.Context, t *store.Team, now time.Time
 			waiting = append(waiting, x)
 		}
 	}
-	sort.Slice(waiting, func(i, j int) bool { return *waiting[i].TestedAt < *waiting[j].TestedAt })
+	sort.Slice(waiting, func(i, j int) bool { return s.testInfo(st, waiting[i]).Since < s.testInfo(st, waiting[j]).Since })
 	base := strings.TrimRight(s.cfg.BaseURL, "/")
 	page := base + "/team/" + t.Key + "/releases?view=test"
 	// the day before the days run out (or later, when it was missed): once per issue
@@ -179,7 +184,89 @@ func (s *Server) remindTesters(ctx context.Context, t *store.Team, now time.Time
 		team := t.ID
 		s.notifyPerson(ctx, store.Notification{UserID: uid, Kind: "to_test", TeamID: &team, ActorApp: "system",
 			Title: title, Body: strings.Join(lines, "\n")}, page)
+		if st.TestEmail && s.mailer.Ready() {
+			if u, err := s.store.GetUser(ctx, uid); err == nil && u != nil && u.Email != "" {
+				subject, body := s.testDigestMail(st, t, waiting, base, page, local)
+				to := u.Email
+				go func() {
+					c, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+					defer cancel()
+					if err := s.mailer.Send(c, to, subject, body); err != nil {
+						s.log.Warn("testing e-mail", "user", uid, "err", err)
+					}
+				}()
+			}
+		}
 	}
+}
+
+// testDigestMail: the testers' daily e-mail, what must be tested by tomorrow
+// first, then the rest, each with its link.
+func (s *Server) testDigestMail(st releaseSettings, t *store.Team, waiting []*shipRow, base, page string, now time.Time) (string, string) {
+	var soon, rest []string
+	for _, x := range waiting {
+		ti := s.testInfo(st, x)
+		line := fmt.Sprintf("- %s %s\n  Day %d of %d, test by %s · %s/issue/%s", x.Identifier, x.Title, ti.Day, ti.Days, ti.DueBy, base, x.Identifier)
+		if x.EpicIdent != "" {
+			line += "\n  Epic: " + x.EpicIdent + " " + x.EpicTitle
+		}
+		if ti.Day >= ti.Days-1 {
+			soon = append(soon, line)
+		} else {
+			rest = append(rest, line)
+		}
+	}
+	subject := fmt.Sprintf("%s: %d to test", t.Name, len(waiting))
+	if len(soon) > 0 {
+		subject = fmt.Sprintf("%s: test %d by tomorrow (%d waiting)", t.Name, len(soon), len(waiting))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "What waits for your user test in %s, %s.\n\n", t.Name, now.Format("Monday 2 January"))
+	if len(soon) > 0 {
+		b.WriteString("Test these by tomorrow:\n" + strings.Join(soon, "\n") + "\n\n")
+	}
+	if len(rest) > 0 {
+		b.WriteString("Also waiting:\n" + strings.Join(rest, "\n") + "\n\n")
+	}
+	b.WriteString("Mark each one as tested on the Releases page: " + page + "\n")
+	return subject, b.String()
+}
+
+// testingEpic: an epic whose issues are in user testing.
+type testingEpic struct {
+	ID         int64  `json:"id"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	Waiting    int    `json:"waiting"` // its issues waiting for a user test
+	Next       int    `json:"next"`    // of those, in the next push
+}
+
+// epicsInUserTest: the epics in user testing (one of their issues waits for a
+// user test), the most waiting first.
+func epicsInUserTest(toTest []*shipRow) []testingEpic {
+	m := map[int64]*testingEpic{}
+	var order []int64
+	for _, x := range toTest {
+		if x.EpicID == nil {
+			continue
+		}
+		e := m[*x.EpicID]
+		if e == nil {
+			e = &testingEpic{ID: *x.EpicID, Identifier: x.EpicIdent, Title: x.EpicTitle}
+			m[*x.EpicID] = e
+			order = append(order, *x.EpicID)
+		}
+		e.Waiting++
+		if x.Next {
+			e.Next++
+		}
+	}
+	out := []testingEpic{}
+	for _, id := range order {
+		out = append(out, *m[id])
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Waiting > out[j].Waiting })
+	return out
 }
 
 // teamEpicList: the team's epics, for the Releases filters.
@@ -231,8 +318,9 @@ type aiShip struct {
 	RequestedBy  string    `json:"requested_by,omitempty"`
 	EngTested    string    `json:"engineer_tested,omitempty"` // "Name, date"
 	UserTested   string    `json:"user_tested,omitempty"`
-	Live         string    `json:"live_in,omitempty"`      // version, date
-	NextPush     bool      `json:"in_next_push,omitempty"` // merged on development, not on production yet
+	HandedOver   string    `json:"handed_over_to_user_testing,omitempty"` // "Name, date" (or "with its epic")
+	Live         string    `json:"live_in,omitempty"`                     // version, date
+	NextPush     bool      `json:"in_next_push,omitempty"`                // merged on development, not on production yet
 	Flag         string    `json:"flag,omitempty"`
 	FlagProd     string    `json:"flag_in_production,omitempty"` // on | off | partial | unset
 	FlagDev      string    `json:"flag_in_development,omitempty"`
@@ -295,6 +383,15 @@ func (s *Server) handleReleasesAI(w http.ResponseWriter, r *http.Request) {
 		o := aiShip{Identifier: x.Identifier, Title: x.Title, URL: base + "/issue/" + x.Identifier, State: x.StateName, Project: x.ProjectName,
 			Owner: name(x.AssigneeID), RequestedBy: requestedWords(x), NextPush: x.Next, NoRelease: x.NoRelease, MoreLiveFrom: x.MoreSince,
 			EngTested: who(x.TestedBy, x.TestedAt, x.TestedFrom), UserTested: who(x.UserTestedBy, x.UserTestedAt, x.UserTestedFrom), ToTest: s.testInfo(st, x)}
+		if x.TestedCI != "" && x.TestedAt != nil {
+			o.EngTested = "its pull requests' checks passed, " + day(x.TestedAt)
+		}
+		if x.HandedOverAt != nil {
+			o.HandedOver = who(x.HandedOverBy, x.HandedOverAt, "")
+			if x.HandedFrom == "epic" {
+				o.HandedOver = "with its epic, " + day(x.HandedOverAt)
+			}
+		}
 		if x.EpicIdent != "" {
 			o.Epic = x.EpicIdent + " " + x.EpicTitle
 		}
@@ -336,7 +433,7 @@ func (s *Server) handleReleasesAI(w http.ResponseWriter, r *http.Request) {
 			waiting = append(waiting, conv(x))
 		}
 	}
-	sort.Slice(testRows, func(i, j int) bool { return *testRows[i].TestedAt < *testRows[j].TestedAt })
+	sort.Slice(testRows, func(i, j int) bool { return s.testInfo(st, testRows[i]).Since < s.testInfo(st, testRows[j]).Since })
 	for _, x := range testRows {
 		toTest = append(toTest, conv(x))
 	}
@@ -355,6 +452,9 @@ func (s *Server) handleReleasesAI(w http.ResponseWriter, r *http.Request) {
 		"counts":            map[string]int{"ready_to_announce": len(ready), "next_push": len(next), "to_test": len(toTest), "behind_flag_off": len(behind), "done_not_ready": len(waiting)},
 		"ready_to_announce": cut(ready), "next_push": cut(next), "to_test": cut(toTest), "behind_flag_off": cut(behind), "done_not_ready": cut(waiting),
 		"next_release": pendingOut,
+	}
+	if ep := epicsInUserTest(testRows); len(ep) > 0 {
+		out["epics_in_user_testing"] = ep // "User testing running – check before pushing"
 	}
 	if st.userTesting() {
 		var testers []string
@@ -407,7 +507,7 @@ func (s *Server) handleReleasesAI(w http.ResponseWriter, r *http.Request) {
 	case "next":
 		out = pick(out, "next_push", "next_release")
 	case "to_test":
-		out = pick(out, "to_test", "user_testers", "testing_days", "today")
+		out = pick(out, "to_test", "user_testers", "testing_days", "today", "epics_in_user_testing")
 	case "flags":
 		out = pick(out, "flags", "flags_note", "behind_flag_off")
 	}

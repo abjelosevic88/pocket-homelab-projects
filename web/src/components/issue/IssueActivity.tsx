@@ -14,7 +14,7 @@ import { MarkdownEditor } from '../MarkdownEditor'
 import { type Anchor, Confirm, Popover, rectOf, useToast } from '../ui'
 
 const EMOJIS = ['👍', '❤️', '🎉', '😄', '👀', '🚀', '🙏', '👎']
-const APP_NAME: Record<string, string> = { tasks: 'Pocket Tasks', calendar: 'Pocket Calendar', contacts: 'Pocket Contacts', notes: 'Pocket Notes', ai: 'Pocket AI', git: 'Git', system: 'Pocket Projects', core: 'Pocket Core' }
+const APP_NAME: Record<string, string> = { tasks: 'Pocket Tasks', calendar: 'Pocket Calendar', contacts: 'Pocket Contacts', notes: 'Pocket Notes', ai: 'Pocket AI', git: 'Git', system: 'Pocket Projects', core: 'Pocket Core', checks: 'GitHub checks' }
 
 function historyIcon(f: string): string {
   if (f === 'state') return 'circle'
@@ -39,6 +39,7 @@ function historyIcon(f: string): string {
   if (f === 'team') return 'move'
   if (f === 'released') return 'package'
   if (f === 'tested' || f === 'users_told' || f === 'user_tested') return 'check-circle'
+  if (f === 'handed_over') return 'users'
   if (f === 'feature_flag') return 'flag'
   if (f === 'requested_by') return 'users'
   return 'edit'
@@ -88,7 +89,8 @@ export function historySentence(h: History, isMe: (id: number | null) => boolean
     case 'waits_for_sub_issues': return <>kept the issue open after <B>{h.to_value}</B>: it goes to Done when {h.to_label === '1' ? 'its last sub-issue is' : `its ${h.to_label} open sub-issues are`} done</>
     case 'deploy': return <>deployed <B>{to}</B></>
     case 'released': return <>shipped it to production in <B>{to}</B></>
-    case 'tested': return h.to_value === '1' ? <>marked it as tested</> : <>took back Tested</>
+    case 'tested': return h.to_value === '1' ? (h.actor_app === 'checks' ? <>marked it as engineer tested: {h.to_label || 'its checks passed'}</> : <>marked it as tested</>) : <>took back Tested</>
+    case 'handed_over': return h.to_value === '1' ? <>handed it over to the user testers</> : <>took it back from user testing</>
     case 'users_told': return h.to_value === '1' ? <>marked that users were told</> : <>took back Users told</>
     case 'user_tested': return h.to_value === '1' ? <>marked it as tested by users</> : <>took back User tested</>
     case 'feature_flag': return h.to_value === 'set' ? <>set its feature flag to <B>{h.to_label}</B></> : h.to_value === 'none' ? <>said it sits behind no feature flag</> : <>let its feature flag be found by itself</>

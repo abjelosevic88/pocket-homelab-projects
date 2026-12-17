@@ -21,6 +21,7 @@ Everything is an environment variable. Nothing is required: `docker run` with on
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME`, `OIDC_AUTO_CREATE` | | Sign in with any OpenID Connect provider. Not needed with Pocket Core |
 | `CORE_URL`, `CORE_REGISTRATION_KEY`, `CORE_APP_URL` | | Pocket Core: registration, "Sign in with Pocket Core", the household for team invitations, app links to Pocket Calendar / Contacts / Tasks / Notes / AI, events, the MCP tools Pocket AI uses |
 | `NOTIFY_URL`, `NOTIFY_KIND` | | The owner's default push route: an Apprise route (`http://apprise:8000/notify/projects`), an ntfy topic URL or a webhook; `apprise` / `ntfy` / `webhook`. Everyone else sets their own in Settings → Notifications |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | `587` | E-mail through an SMTP server (STARTTLS on 587, TLS on 465), for the user testers' daily list (Team settings → Releases → E-mail the daily list). `SMTP_FROM` like `Pocket Projects <projects@example.com>`; without it the sender is `SMTP_USER`. Without `SMTP_HOST` nothing is e-mailed |
 | `DEMO_DATA` | `false` | Seed two teams, three projects, cycles and issues into an empty box |
 
 ## Commands

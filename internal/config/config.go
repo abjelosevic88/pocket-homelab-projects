@@ -62,6 +62,13 @@ type Config struct {
 	NotifyURL  string // Apprise route, ntfy topic URL or webhook
 	NotifyKind string // apprise | ntfy | webhook
 
+	// E-mail (the user testers' daily list): an SMTP server; none = no e-mail.
+	SMTPHost string
+	SMTPPort int
+	SMTPUser string
+	SMTPPass string
+	SMTPFrom string // "Pocket Projects <projects@example.com>"
+
 	DemoData bool
 }
 
@@ -136,6 +143,12 @@ func Load() (*Config, error) {
 
 		NotifyURL:  env("NOTIFY_URL", ""),
 		NotifyKind: strings.ToLower(env("NOTIFY_KIND", "apprise")),
+
+		SMTPHost: env("SMTP_HOST", ""),
+		SMTPPort: envInt("SMTP_PORT", 587),
+		SMTPUser: env("SMTP_USER", ""),
+		SMTPPass: env("SMTP_PASSWORD", ""),
+		SMTPFrom: env("SMTP_FROM", ""),
 
 		DemoData: envBool("DEMO_DATA", false),
 	}

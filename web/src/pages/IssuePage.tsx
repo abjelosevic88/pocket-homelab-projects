@@ -504,7 +504,7 @@ function SideExtras({ issue, code, canEdit, onChanged, onSchedule, onTask, copy,
   const team = app.team(issue.team_id)
   return (
     <>
-      {team?.releases_on && !issue.is_epic && <ReleaseBox issue={issue} canEdit={canEdit} />}
+      {team?.releases_on && <ReleaseBox issue={issue} canEdit={canEdit} />}
       <div className="ip-side-sec">
         <h4><Icon name="timer" size={13} />Time</h4>
         <div className="row"><span className="time-total">{fmtMinutes(issue.time_minutes) || '0 min'}</span><span className="spacer" />

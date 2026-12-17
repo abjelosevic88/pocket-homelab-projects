@@ -276,3 +276,11 @@
   .rel-details dl > div { display: block; }
   .rel-details dt { margin: 0 0 2px; }
 }
+.rel-flag-chip { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.rel-flag-chip:disabled { cursor: default; }
+.rel-flag-chip.is-empty { color: var(--faint); }
+.rel-flag-chip:not(:disabled):hover .rel-flag-name, .rel-flag-chip.is-empty:not(:disabled):hover { text-decoration: underline; }
+.rel-flag-chip .rel-flag-name { max-width: 240px; font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; }
+.rel-change.rel-untested { box-shadow: inset 3px 0 0 var(--rel-caution, var(--warning)); }
+.rel-handover { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.rel-testing a { font-weight: 500; }

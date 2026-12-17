@@ -29,6 +29,9 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
   const userTesting = !!data.user_testing, userTested = !!x.user_tested_at
   const testsDone = tested && (!userTesting || userTested)
   const tester = app.person(x.tested_by)
+  const handed = !!x.handed_over_at
+  const hander = app.person(x.handed_over_by || null)
+  const isEpic = !!issue.is_epic
   const userTester = app.person(x.user_tested_by || null)
   const teller = app.person(x.told_by)
   const tellWhy = !data.can_tell ? 'Only the team’s announcers tick this (Team settings → Releases)'
@@ -36,6 +39,34 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
   const t = data.test
   const fs = x.flag_state
   const who = requestedLabel(x)
+  const flagLine = data.flags_on && <div className={`rel-line ${fs?.prod === 'on' ? 'on' : ''}`}>
+    <Icon name="flag" size={13} className="rel-ico" />
+    <span className="lbl">Feature flag</span>
+    <button type="button" className={`rel-val ${x.flag ? '' : 'is-empty'}`} disabled={!data.can_test} onClick={e => setFlagAt(rectOf(e.currentTarget))}
+      title={x.flag ? `${flagFromWords(x.flag_from)}${fs ? ` · ${Object.entries(fs.envs).map(([e, v]) => `${e}: ${v}`).join(' · ')}` : ''}` : x.flag_from === 'none' ? 'Set by hand: no flag' : isEpic ? 'Its issues take this flag unless they have their own' : 'None found in its pull requests'}>
+      {x.flag ? <><span className={`rel-flag-dot ${fs?.prod || 'unset'}`} /><span className="ellipsis rel-flag-name">{x.flag}</span><span className={`rel-flag-st ${fs?.prod || 'unset'}`} title="In production">{flagWord(fs?.prod)}</span></>
+        : <span className="ellipsis">{x.flag_from === 'none' ? 'No flag' : isEpic ? 'Set one for its issues' : 'None found'}</span>}
+    </button>
+  </div>
+  const flagPop = flagAt && <FlagPopover anchor={flagAt} ship={x} flags={data.flags || []} onClose={() => setFlagAt(null)}
+    onSave={async body => { setFlagAt(null); await put(body, body.flag_mode === 'set' ? `Behind ${body.flag}` : body.flag_mode === 'none' ? 'No flag' : 'Flag found by itself') }} />
+  if (isEpic) { // an epic: the flag its issues take and its hand-over to the user testers
+    if (!data.flags_on && !userTesting) return null
+    return (
+      <div className="ip-side-sec rel-box">
+        <h4><Icon name="package" size={13} />Release</h4>
+        {userTesting && <label className={`rel-line rel-check ${handed ? 'on' : ''}`}
+          title="Every issue of this epic goes to the user testers’ To test list, tested by an engineer or not; the Releases page warns “User testing running – check before pushing” until they are tested">
+          <input type="checkbox" checked={handed} disabled={busy || !data.can_test}
+            onChange={e => put({ handed_over: e.target.checked }, e.target.checked ? 'The epic is in user testing' : 'The epic is out of user testing')} />
+          <span className="lbl">In user testing</span>
+          <span className="rel-note">{handed ? <>{personName(hander)} · {relDay(x.handed_over_at)}</> : 'Hand it over to the user testers'}</span>
+        </label>}
+        {flagLine}
+        {flagPop}
+      </div>
+    )
+  }
   return (
     <div className="ip-side-sec rel-box">
       <h4><Icon name="package" size={13} />Release</h4>
@@ -51,9 +82,16 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
         <input type="checkbox" checked={tested} disabled={busy || !data.can_test || !!x.tested_from || (told && tested)}
           onChange={e => put({ tested: e.target.checked }, e.target.checked ? 'Marked as tested' : undefined)} />
         <span className="lbl">{userTesting ? 'Engineer tested' : 'Tested'}</span>
-        <span className="rel-note">{tested ? <>{x.tested_from ? 'all sub-issues' : personName(tester)} · {relDay(x.tested_at)}</>
+        <span className="rel-note">{tested ? <>{x.tested_from ? 'all sub-issues' : x.tested_ci ? 'its checks passed' : personName(tester)} · {relDay(x.tested_at)}</>
           : x.sub_total ? `${x.sub_tested} of ${x.sub_total} sub-issues` : 'Not yet'}</span>
       </label>
+      {userTesting && data.can_test && !userTested && (!tested || handed) && <label className={`rel-line rel-check ${handed ? 'on' : ''}`}
+        title={x.handed_from === 'epic' ? 'Its epic is handed over to the user testers' : 'Goes to the user testers’ To test list now, before the engineer’s test'}>
+        <input type="checkbox" checked={handed} disabled={busy || x.handed_from === 'epic'}
+          onChange={e => put({ handed_over: e.target.checked }, e.target.checked ? 'Handed over to the user testers' : undefined)} />
+        <span className="lbl">Handed over</span>
+        <span className="rel-note">{handed ? <>{x.handed_from === 'epic' ? 'with its epic' : personName(hander)} · {relDay(x.handed_over_at)}</> : 'To the user testers'}</span>
+      </label>}
       {userTesting && <label className={`rel-line rel-check ${userTested ? 'on' : ''}`}
         title={!data.can_user_test ? 'Only the team’s user testers tick this (Team settings → Releases)' : x.user_tested_from ? 'All its sub-issues are tested by users' : undefined}>
         <input type="checkbox" checked={userTested} disabled={busy || !data.can_user_test || !!x.user_tested_from || (told && userTested)}
@@ -61,17 +99,9 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
         <span className="lbl">User tested</span>
         <span className="rel-note">{userTested ? <>{x.user_tested_from ? 'all sub-issues' : personName(userTester)} · {relDay(x.user_tested_at)}</>
           : t ? <span className={`rel-day ${t.late ? 'late' : t.soon ? 'soon' : ''}`} title={`Users test it by ${relDay(t.due_by)}`}>{t.late ? `Late since ${relDay(t.due_by)}` : `Day ${t.day} of ${t.days}`}</span>
-          : x.sub_total ? `${x.sub_user_tested || 0} of ${x.sub_total} sub-issues` : tested ? 'Not yet' : 'After the engineer’s test'}</span>
+          : x.sub_total ? `${x.sub_user_tested || 0} of ${x.sub_total} sub-issues` : tested || handed ? 'Not yet' : 'After the engineer’s test or a hand-over'}</span>
       </label>}
-      {data.flags_on && <div className={`rel-line ${fs?.prod === 'on' ? 'on' : ''}`}>
-        <Icon name="flag" size={13} className="rel-ico" />
-        <span className="lbl">Feature flag</span>
-        <button type="button" className={`rel-val ${x.flag ? '' : 'is-empty'}`} disabled={!data.can_test} onClick={e => setFlagAt(rectOf(e.currentTarget))}
-          title={x.flag ? `${flagFromWords(x.flag_from)}${fs ? ` · ${Object.entries(fs.envs).map(([e, v]) => `${e}: ${v}`).join(' · ')}` : ''}` : x.flag_from === 'none' ? 'Set by hand: no flag' : 'None found in its pull requests'}>
-          {x.flag ? <><span className={`rel-flag-dot ${fs?.prod || 'unset'}`} /><span className="ellipsis rel-flag-name">{x.flag}</span><span className={`rel-flag-st ${fs?.prod || 'unset'}`} title="In production">{flagWord(fs?.prod)}</span></>
-            : <span className="ellipsis">{x.flag_from === 'none' ? 'No flag' : 'None found'}</span>}
-        </button>
-      </div>}
+      {flagLine}
       <div className={`rel-line ${released ? 'on' : ''}`}>
         <Icon name={released ? 'check' : 'clock'} size={13} className="rel-ico" />
         <span className="lbl">Live on prod</span>
@@ -93,8 +123,7 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
       </label>
       {edit && <RequestedPopover anchor={edit} teamKey={app.team(issue.team_id)?.key || String(issue.team_id)} ship={x} clients={data.clients}
         onClose={() => setEdit(null)} onSave={async body => { setEdit(null); await put(body) }} />}
-      {flagAt && <FlagPopover anchor={flagAt} ship={x} flags={data.flags || []} onClose={() => setFlagAt(null)}
-        onSave={async body => { setFlagAt(null); await put(body, body.flag_mode === 'set' ? `Behind ${body.flag}` : body.flag_mode === 'none' ? 'No flag' : 'Flag found by itself') }} />}
+      {flagPop}
     </div>
   )
 }
