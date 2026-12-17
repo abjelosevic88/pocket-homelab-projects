@@ -427,10 +427,15 @@ input.doc-title-input:disabled { opacity: 1; }
 .health-dot-only { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
 .health-dot-only.on_track { background: var(--success); } .health-dot-only.at_risk { background: var(--warning); } .health-dot-only.off_track { background: var(--danger); }
 .rm-row.empty .rm-name { width: auto; border: 0; }
-.rm-undated { position: sticky; left: 0; width: min(100%, 720px); padding: 22px 24px 100px; }
-.rm-undated .section-title { display: flex; gap: 6px; }
-.rm-undated-row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 8px; border-bottom: 1px solid var(--hairline); }
-.rm-undated-row .rm-name-btn { display: flex; align-items: center; gap: 8px; background: none; min-width: 0; }
+.rm-undated { position: sticky; left: 0; width: 100%; box-sizing: border-box; padding: 26px 24px 100px; border-top: 1px solid var(--border); }
+.rm-undated-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 10px; }
+.rm-undated-head .section-title { display: flex; gap: 6px; margin: 0; }
+.rm-undated-list { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.rm-undated-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 28px 150px 120px; align-items: center; gap: 14px; min-height: 46px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--hairline); }
+.rm-undated-row:last-child { border-bottom: 0; }
+.rm-undated-row:hover { background: var(--hover); }
+.rm-undated-row .rm-name-btn { display: flex; align-items: center; gap: 9px; background: none; min-width: 0; padding: 8px 0; text-align: left; }
+.rm-undated-phase, .rm-undated-act { display: flex; justify-content: flex-end; }
 @media (max-width: 767px) {
   .rm-name { padding: 0 8px 0 12px; gap: 6px; font-size: 13px; }
   .rm-corner { padding-left: 12px; }
@@ -438,6 +443,8 @@ input.doc-title-input:disabled { opacity: 1; }
   .rm-handle { width: 16px; }
   .rm-handle::after { opacity: .5; left: 6px; }
   .rm-undated { padding: 18px 12px 110px; }
+  .rm-undated-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name act" "meta phase"; gap: 2px 10px; padding: 8px 12px; }
+  .rm-undated-row .rm-name-btn { grid-area: name; padding: 0; } .rm-undated-meta { grid-area: meta; } .rm-undated-phase { grid-area: phase; } .rm-undated-act { grid-area: act; } .rm-undated-lead { display: none; }
 }
 .projects-page .page-head { flex-wrap: nowrap; }
 .proj-tabs { flex: 0 1 auto; min-width: 0; }
