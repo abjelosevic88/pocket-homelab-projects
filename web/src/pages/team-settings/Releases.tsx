@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import { api, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { ago } from '../../lib/format'
-import type { ReleaseSettings, TeamClient } from '../../lib/releases'
+import type { FlagEnv, ReleaseSettings, TeamClient } from '../../lib/releases'
 import { Icon } from '../../components/icons'
 import { PersonAvatar, personName } from '../../components/issue-bits'
 import { Select } from '../../components/Select'
@@ -41,6 +41,7 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
   const skip = new Set(st.skip_labels || [])
   const members = (team.members || []).filter(m => m.role !== 'guest')
   const announcers = new Set(st.announcers)
+  const testers = new Set(st.testers || [])
   const readPast = async () => {
     setImporting(true)
     try {
@@ -89,6 +90,17 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
                   <PersonAvatar person={m} size={16} />{personName(m)}{announcers.has(m.id) && <Icon name="check" size={12} />}</button>)}
               </div>
             </Field>
+            <Field label="User testers" help="After the engineer’s Tested, these people test it from the users’ side and tick User tested. With testers chosen, an issue is ready to announce only once both ticks are there; they see a To test list and get a reminder the day before their testing days run out. Nobody chosen = no user testing.">
+              <div className="chips">
+                {members.map(m => <button key={m.id} type="button" disabled={!admin} className={`chip ${testers.has(m.id) ? 'active' : ''}`}
+                  onClick={() => save({ testers: testers.has(m.id) ? (st.testers || []).filter(x => x !== m.id) : [...(st.testers || []), m.id] })}>
+                  <PersonAvatar person={m} size={16} />{personName(m)}{testers.has(m.id) && <Icon name="check" size={12} />}</button>)}
+              </div>
+            </Field>
+            {testers.size > 0 && <Field label="Days to test" help="How long user testers have after the engineer tested it. The reminder comes the day before the last day.">
+              <Select value={st.test_days || 7} disabled={!admin} label="Days to test" onChange={v => save({ test_days: v }, `${v} days to test`)}
+                options={[3, 5, 7, 10, 14].map(n => ({ value: n, label: `${n} days` }))} />
+            </Field>}
             <div className="ui-magic">
               <div className="ui-sublabel">What it needs</div>
               <ul>
@@ -101,6 +113,9 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
           </div>}
         </div>
       </Section>
+
+      {st.enabled && <FlagEnvs teamKey={team.key} admin={admin} envs={st.flag_envs || []} ready={!!st.repo && hasToken}
+        onSave={async envs => { await save({ flag_envs: envs }, envs.length ? 'Saved: the flags are read now' : 'Feature flags are off') }} />}
 
       {st.enabled && admin && <Section title="Past releases" sub="Read the repository’s last releases from GitHub, so the history and “live on prod” are there from day one. Nothing is posted in Slack.">
         <div className="row wrap">
@@ -150,6 +165,53 @@ function Clients({ teamKey, admin, canWrite }: { teamKey: string; admin: boolean
         onDone={async v => { const c = rename; setRename(null); try { await api.patch(`${V1}/teams/${teamKey}/clients/${c.id}`, { name: v }); list.reload() } catch (e) { toast(errMsg(e), 'err') } }} />}
       {del && <Confirm title={`Delete ${del.name}?`} confirmLabel="Delete" message={del.issues ? `${del.issues} issue${del.issues === 1 ? '' : 's'} keep “Client” but lose the name.` : 'No issue uses it.'}
         onCancel={() => setDel(null)} onConfirm={async () => { const c = del; setDel(null); try { await api.del(`${V1}/teams/${teamKey}/clients/${c.id}`); list.reload() } catch (e) { toast(errMsg(e), 'err') } }} />}
+    </Section>
+  )
+}
+
+/** Where the feature flags live: per environment, the branch or tag and the
+ *  env files read in order (later ones override earlier ones). */
+function FlagEnvs({ teamKey, admin, envs, ready, onSave }: { teamKey: string; admin: boolean; envs: FlagEnv[]; ready: boolean; onSave: (envs: FlagEnv[]) => Promise<void> }) {
+  const { toast } = useToast()
+  const [draft, setDraft] = useState<FlagEnv[] | null>(null)
+  const [guessing, setGuessing] = useState(false)
+  const list = draft ?? envs
+  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(envs)
+  const set = (i: number, patch: Partial<FlagEnv>) => setDraft(list.map((e, j) => j === i ? { ...e, ...patch } : e))
+  const guess = async () => {
+    setGuessing(true)
+    try {
+      const r = await api.get<{ files: string[]; envs: FlagEnv[] }>(`${V1}/teams/${teamKey}/releases/flags/suggest`)
+      if (!r.envs.length) toast(r.files.length ? `Found ${r.files.join(', ')}, but no development or production file: add them by hand` : 'No .env files at the repository’s root', 'err')
+      else setDraft(r.envs)
+    } catch (e) { toast(errMsg(e), 'err') } finally { setGuessing(false) }
+  }
+  return (
+    <Section title="Feature flags" sub="A feature can be live but switched off. Name where the flags are set: every NAME=true / NAME=false line of these files is a flag. The Releases tab then shows each flag per environment, each issue’s flag (found in its pull requests, or set on the issue) and keeps issues whose flag is off in production out of Ready to announce.">
+      <div className="stack">
+        {!list.length && <div className="muted small">No environments yet: flags are not tracked.</div>}
+        {list.map((e, i) => (
+          <div key={i} className="rel-env">
+            <div className="row wrap">
+              <input value={e.name} onChange={ev => set(i, { name: ev.target.value })} placeholder="Name, e.g. Production" disabled={!admin} aria-label="Environment name" className="rel-env-name" />
+              <label className="row small"><input type="checkbox" checked={e.prod} disabled={!admin} onChange={ev => set(i, { prod: ev.target.checked })} />Production (users see it)</label>
+              <input value={e.ref} onChange={ev => set(i, { ref: ev.target.value })} disabled={!admin} spellCheck={false} aria-label="Branch or tag" className="rel-env-ref"
+                placeholder={e.prod ? 'Tag: the last release' : 'Branch: the development branch'} />
+              {admin && <button type="button" className="btn ghost icon-only sm" aria-label={`Remove ${e.name}`} onClick={() => setDraft(list.filter((_, j) => j !== i))}><Icon name="trash" size={14} /></button>}
+            </div>
+            <input value={e.files.join(', ')} onChange={ev => set(i, { files: ev.target.value.split(',').map(f => f.trim()) })} disabled={!admin} spellCheck={false}
+              placeholder=".env.shared.template, .env.production.template" aria-label="Env files, in order" />
+          </div>
+        ))}
+        {admin && <div className="row wrap">
+          <button type="button" className="btn sm" onClick={() => setDraft([...list, { name: list.some(e => e.prod) ? 'Development' : 'Production', ref: '', files: [], prod: !list.some(e => e.prod) }])}><Icon name="plus" size={13} />Add environment</button>
+          <button type="button" className="btn ghost sm" disabled={!ready || guessing} onClick={guess} title={ready ? 'Look at the .env files at the repository’s root' : 'Needs the repository and a GitHub token'}>{guessing ? <Spinner size={11} /> : <Icon name="sparkle" size={13} />}Find the env files</button>
+          <span className="spacer" />
+          {dirty && <><button type="button" className="btn sm" onClick={() => setDraft(null)}>Cancel</button>
+            <button type="button" className="btn primary sm" onClick={async () => { await onSave(list.map(e => ({ ...e, files: e.files.filter(Boolean) }))); setDraft(null) }}>Save</button></>}
+        </div>}
+        <div className="muted xsmall">Files are read in the order given (a shared file first, then the environment’s own). Production without a tag reads the last release, development without a branch reads the development branch. Flags are read again every 30 minutes and after each release.</div>
+      </div>
     </Section>
   )
 }

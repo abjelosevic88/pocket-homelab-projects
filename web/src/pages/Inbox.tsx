@@ -22,11 +22,11 @@ type Filter = 'all' | 'unread' | 'snoozed'
 
 const KIND_ICON: Record<string, string> = {
   assigned: 'user-plus', mentioned: 'message', comment: 'message', status: 'circle', due: 'calendar', project_update: 'activity',
-  update_due: 'alert', added: 'users', subissue: 'checklist',
+  update_due: 'alert', added: 'users', subissue: 'checklist', to_test: 'check-circle',
 }
 const KIND_LABEL: Record<string, string> = {
   assigned: 'Assigned', mentioned: 'Mentioned', comment: 'Comment', status: 'Status change', due: 'Due date', project_update: 'Project update',
-  update_due: 'Update needed', added: 'Added', subissue: 'Sub-issue',
+  update_due: 'Update needed', added: 'Added', subissue: 'Sub-issue', to_test: 'To test',
 }
 
 const rfc = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z')

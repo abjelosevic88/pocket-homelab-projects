@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useApp, useLive } from '../../lib/app-context'
 import type { IssueDetail } from '../../lib/types'
-import { addClient, getIssueRelease, putIssueRelease, relDay, requestedLabel, type IssueRelease, type Requested, type ShipRow, type TeamClient } from '../../lib/releases'
+import { addClient, flagFromWords, flagWord, getIssueRelease, putIssueRelease, relDay, requestedLabel, type IssueRelease, type Requested, type ShipRow, type TeamClient } from '../../lib/releases'
 import { Icon } from '../icons'
 import { personName } from '../issue-bits'
 import { Select } from '../Select'
@@ -14,6 +14,7 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
   const { toast } = useToast()
   const [data, setData] = useState<IssueRelease | null>(null)
   const [edit, setEdit] = useState<Anchor | null>(null)
+  const [flagAt, setFlagAt] = useState<Anchor | null>(null)
   const [busy, setBusy] = useState(false)
   const load = useCallback(() => { getIssueRelease(issue.id).then(setData).catch(() => setData(null)) }, [issue.id])
   useEffect(() => { load() }, [load, issue.updated_at])
@@ -25,10 +26,15 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
     try { setData(await putIssueRelease(issue.id, body)); if (ok) toast(ok) } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
   const tested = !!x.tested_at, released = !!x.release_id, told = !!x.told_at
+  const userTesting = !!data.user_testing, userTested = !!x.user_tested_at
+  const testsDone = tested && (!userTesting || userTested)
   const tester = app.person(x.tested_by)
+  const userTester = app.person(x.user_tested_by || null)
   const teller = app.person(x.told_by)
   const tellWhy = !data.can_tell ? 'Only the team’s announcers tick this (Team settings → Releases)'
-    : !tested || !released ? 'Possible once it is tested and live on production' : ''
+    : !testsDone || !released ? `Possible once it is tested${userTesting ? ' by the engineer and a user tester' : ''} and live on production` : ''
+  const t = data.test
+  const fs = x.flag_state
   const who = requestedLabel(x)
   return (
     <div className="ip-side-sec rel-box">
@@ -44,10 +50,28 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
       <label className={`rel-line rel-check ${tested ? 'on' : ''}`} title={x.tested_from ? 'All its sub-issues are tested' : undefined}>
         <input type="checkbox" checked={tested} disabled={busy || !data.can_test || !!x.tested_from || (told && tested)}
           onChange={e => put({ tested: e.target.checked }, e.target.checked ? 'Marked as tested' : undefined)} />
-        <span className="lbl">Tested</span>
+        <span className="lbl">{userTesting ? 'Engineer tested' : 'Tested'}</span>
         <span className="rel-note">{tested ? <>{x.tested_from ? 'all sub-issues' : personName(tester)} · {relDay(x.tested_at)}</>
           : x.sub_total ? `${x.sub_tested} of ${x.sub_total} sub-issues` : 'Not yet'}</span>
       </label>
+      {userTesting && <label className={`rel-line rel-check ${userTested ? 'on' : ''}`}
+        title={!data.can_user_test ? 'Only the team’s user testers tick this (Team settings → Releases)' : x.user_tested_from ? 'All its sub-issues are tested by users' : undefined}>
+        <input type="checkbox" checked={userTested} disabled={busy || !data.can_user_test || !!x.user_tested_from || (told && userTested)}
+          onChange={e => put({ user_tested: e.target.checked }, e.target.checked ? 'Marked as tested by users' : undefined)} />
+        <span className="lbl">User tested</span>
+        <span className="rel-note">{userTested ? <>{x.user_tested_from ? 'all sub-issues' : personName(userTester)} · {relDay(x.user_tested_at)}</>
+          : t ? <span className={`rel-day ${t.late ? 'late' : t.soon ? 'soon' : ''}`} title={`Users test it by ${relDay(t.due_by)}`}>{t.late ? `Late since ${relDay(t.due_by)}` : `Day ${t.day} of ${t.days}`}</span>
+          : x.sub_total ? `${x.sub_user_tested || 0} of ${x.sub_total} sub-issues` : tested ? 'Not yet' : 'After the engineer’s test'}</span>
+      </label>}
+      {data.flags_on && <div className={`rel-line ${fs?.prod === 'on' ? 'on' : ''}`}>
+        <Icon name="flag" size={13} className="rel-ico" />
+        <span className="lbl">Feature flag</span>
+        <button type="button" className={`rel-val ${x.flag ? '' : 'is-empty'}`} disabled={!data.can_test} onClick={e => setFlagAt(rectOf(e.currentTarget))}
+          title={x.flag ? `${flagFromWords(x.flag_from)}${fs ? ` · ${Object.entries(fs.envs).map(([e, v]) => `${e}: ${v}`).join(' · ')}` : ''}` : x.flag_from === 'none' ? 'Set by hand: no flag' : 'None found in its pull requests'}>
+          {x.flag ? <><span className={`rel-flag-dot ${fs?.prod || 'unset'}`} /><span className="ellipsis rel-flag-name">{x.flag}</span><span className={`rel-flag-st ${fs?.prod || 'unset'}`} title="In production">{flagWord(fs?.prod)}</span></>
+            : <span className="ellipsis">{x.flag_from === 'none' ? 'No flag' : 'None found'}</span>}
+        </button>
+      </div>}
       <div className={`rel-line ${released ? 'on' : ''}`}>
         <Icon name={released ? 'check' : 'clock'} size={13} className="rel-ico" />
         <span className="lbl">Live on prod</span>
@@ -62,14 +86,41 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
         <span className="rel-note">{x.no_release_why === 'label' ? 'by its label' : ''}</span>
       </label>}
       <label className={`rel-line rel-check ${told ? 'on' : ''}`} title={told ? undefined : tellWhy}>
-        <input type="checkbox" checked={told} disabled={busy || !data.can_tell || (!told && (!tested || !released))}
+        <input type="checkbox" checked={told} disabled={busy || !data.can_tell || (!told && (!testsDone || !released))}
           onChange={e => put({ told: e.target.checked }, e.target.checked ? 'Marked as told to users' : undefined)} />
         <span className="lbl">Users told</span>
-        <span className="rel-note">{told ? <>{x.told_by ? personName(teller) : 'before tracking'} · {relDay(x.told_at)}</> : tested && released ? 'Ready to announce' : '—'}</span>
+        <span className="rel-note">{told ? <>{x.told_by ? personName(teller) : 'before tracking'} · {relDay(x.told_at)}</> : testsDone && released ? (fs?.prod === 'off' ? 'Flag off in production' : 'Ready to announce') : '—'}</span>
       </label>
       {edit && <RequestedPopover anchor={edit} teamKey={app.team(issue.team_id)?.key || String(issue.team_id)} ship={x} clients={data.clients}
         onClose={() => setEdit(null)} onSave={async body => { setEdit(null); await put(body) }} />}
+      {flagAt && <FlagPopover anchor={flagAt} ship={x} flags={data.flags || []} onClose={() => setFlagAt(null)}
+        onSave={async body => { setFlagAt(null); await put(body, body.flag_mode === 'set' ? `Behind ${body.flag}` : body.flag_mode === 'none' ? 'No flag' : 'Flag found by itself') }} />}
     </div>
+  )
+}
+
+/** Which feature flag an issue sits behind: found by itself (from its pull
+ *  requests, its issue or its epic), one picked by hand, or none. */
+export function FlagPopover({ anchor, ship, flags, onClose, onSave }: {
+  anchor: Anchor; ship: Pick<ShipRow, 'flag_mode' | 'flag' | 'flag_found' | 'flag_from'>; flags: string[]
+  onClose: () => void; onSave: (body: { flag_mode: '' | 'set' | 'none'; flag?: string }) => void
+}) {
+  const [mode, setMode] = useState<'' | 'set' | 'none'>(ship.flag_mode || '')
+  const [flag, setFlag] = useState(ship.flag_mode === 'set' ? (ship.flag || '') : (ship.flag || ship.flag_found || ''))
+  const options = [...new Set([...(flag ? [flag] : []), ...flags])].sort().map(f => ({ value: f, label: f }))
+  const auto = ship.flag_mode === '' && ship.flag ? `${ship.flag} (${flagFromWords(ship.flag_from)})` : ship.flag_found ? `${ship.flag_found} (found in its pull request)` : 'none found yet'
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={340} label="Feature flag" prefer="below">
+      <form className="stack rel-pop" onSubmit={e => { e.preventDefault(); onSave(mode === 'set' ? { flag_mode: 'set', flag } : { flag_mode: mode }) }}>
+        <div className="rel-pop-title">Feature flag</div>
+        <Segmented size="sm" value={mode} onChange={setMode} label="Feature flag" options={[
+          { value: '', label: 'Find it' }, { value: 'set', label: 'Choose' }, { value: 'none', label: 'No flag' }]} />
+        {mode === '' && <div className="muted xsmall">From its pull requests (the flag their lines add or use), else its issue’s or its epic’s: {auto}.</div>}
+        {mode === 'set' && <Select value={flag} onChange={setFlag} label="Flag" placeholder="Choose the flag…" searchable options={options} />}
+        {mode === 'none' && <div className="muted xsmall">Users see it as soon as it is live.</div>}
+        <div className="row"><span className="spacer" /><button type="button" className="btn sm" onClick={onClose}>Cancel</button><button type="submit" className="btn primary sm" disabled={mode === 'set' && !flag}>Save</button></div>
+      </form>
+    </Popover>
   )
 }
 

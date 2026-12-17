@@ -18,7 +18,34 @@ export interface ShipRow {
   no_release: boolean; no_release_why: '' | 'ticked' | 'label'; prs: number; next: boolean
   /** live in this version already, with more of it merged since (next) */
   more_since: string
+  epic_id?: number | null; epic_identifier?: string; epic_title?: string
+  /** User tested (teams with user testers): the second tick, after the engineer's */
+  user_tested_at?: string | null; user_tested_by?: number | null; user_tested_from?: string; sub_user_tested?: number
+  /** its feature flag: set by hand, found in its pull requests, or its issue's / epic's */
+  flag_mode?: '' | 'set' | 'none'; flag?: string; flag_from?: '' | 'set' | 'none' | 'pr' | 'sub-issues' | 'issue' | 'epic'
+  flag_state?: FlagState | null; flag_found?: string
 }
+
+export type FlagValue = 'on' | 'off' | 'partial' | 'unset'
+
+/** A feature flag's value per environment and what that adds up to. */
+export interface FlagState {
+  name: string; envs: Record<string, 'on' | 'off' | 'unset'>; dev: FlagValue; prod: FlagValue
+  changed: Record<string, string>; behind_since?: string
+}
+
+/** An environment flags are read for. */
+export interface FlagEnv { name: string; ref: string; files: string[]; prod: boolean }
+
+export interface FlagsView {
+  envs: (FlagEnv & { read_ref: string; read_at: string; error: string })[]
+  list: (FlagState & { issues: number[] })[]
+}
+
+/** How long an issue has waited for its user test. */
+export interface TestInfo { since: string; day: number; days: number; due_by: string; soon: boolean; late: boolean }
+
+export interface EpicRef { id: number; identifier: string; title: string }
 
 export interface ReleaseInfo {
   id: number; repo: string; version: string; url: string; published_at: string; imported: boolean; note: string
@@ -33,20 +60,28 @@ export interface PendingRelease { repo: string; base: string; branch: string; at
 
 export interface TeamClient { id: number; name: string; issues: number }
 
-export interface ReleaseSettings { enabled: boolean; repo: string; slack_channel_id: number | null; announcers: number[]; since: string; branch: string; skip_labels: number[] }
+export interface ReleaseSettings {
+  enabled: boolean; repo: string; slack_channel_id: number | null; announcers: number[]; since: string; branch: string; skip_labels: number[]
+  testers?: number[]; test_days?: number; flag_envs?: FlagEnv[]
+}
 
 export interface ReleasesView {
   settings: ReleaseSettings; can_tell: boolean; can_test: boolean; can_admin: boolean; slack_channel: string
   ready: ShipRow[]; next?: ShipRow[]; waiting: ShipRow[]; told: ShipRow[]; releases: ReleaseInfo[]; clients: TeamClient[]
   pending?: PendingRelease | null
+  can_user_test?: boolean
+  flag_off?: ShipRow[]; to_test?: ShipRow[]; tests?: Record<string, TestInfo>
+  next_untested?: number; next_in_user_test?: number
+  epics?: EpicRef[]; flags?: FlagsView | null
 }
 
 export interface IssueRelease {
   enabled: boolean; can_tell: boolean; can_test: boolean; clients: TeamClient[]; ship: ShipRow; release_url?: string
+  user_testing?: boolean; can_user_test?: boolean; test_days?: number; flags_on?: boolean; flags?: string[]; test?: TestInfo
 }
 
 export const getIssueRelease = (ref: string | number) => api.get<IssueRelease>(`${V1}/issues/${ref}/release`)
-export const putIssueRelease = (ref: string | number, body: { tested?: boolean; told?: boolean; requested?: Requested; client_id?: number; requested_user?: string; no_release?: boolean }) =>
+export const putIssueRelease = (ref: string | number, body: { tested?: boolean; told?: boolean; requested?: Requested; client_id?: number; requested_user?: string; no_release?: boolean; user_tested?: boolean; flag_mode?: '' | 'set' | 'none'; flag?: string }) =>
   api.put<IssueRelease>(`${V1}/issues/${ref}/release`, body)
 export const addClient = (team: string, name: string) => api.post<TeamClient>(`${V1}/teams/${team}/clients`, { name })
 
@@ -79,3 +114,28 @@ export const linkReleasePR = (team: string, repo: string, pr: RelPR, issue: stri
   api.post<{ issue: string; live_in: string }>(`${V1}/teams/${team}/prs/link`, { repo, number: pr.number, title: pr.title, branch: pr.branch, issue })
 export const ignoreReleasePR = (team: string, repo: string, pr: RelPR, ignored: boolean) =>
   api.post(`${V1}/teams/${team}/prs/ignore`, { repo, number: pr.number, title: pr.title, branch: pr.branch, ignored })
+
+/** "On", "Off", "On in VS production only"… for a flag in production. */
+export function flagWord(v: FlagValue | undefined): string {
+  return v === 'on' ? 'On' : v === 'off' ? 'Off' : v === 'partial' ? 'Partly on' : 'Not set'
+}
+
+/** Where an issue's flag came from, in words. */
+export function flagFromWords(from: ShipRow['flag_from']): string {
+  switch (from) {
+    case 'set': return 'set by hand'
+    case 'pr': return 'found in its pull request'
+    case 'sub-issues': return 'found in its sub-issues’ pull requests'
+    case 'issue': return 'its parent issue’s flag'
+    case 'epic': return 'its epic’s flag'
+    case 'none': return 'no flag (set by hand)'
+  }
+  return ''
+}
+
+/** Whole days since a time. */
+export function daysSince(ts: string | null | undefined): number {
+  if (!ts) return 0
+  const d = new Date(ts)
+  return isNaN(+d) ? 0 : Math.max(0, Math.floor((Date.now() - +d) / 86400000))
+}
