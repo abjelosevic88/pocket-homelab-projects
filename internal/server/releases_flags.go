@@ -56,7 +56,36 @@ var (
 	envSetLineRe = regexp.MustCompile(`^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=`)
 	upperTokenRe = regexp.MustCompile(`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b`)
 	envFileRe    = regexp.MustCompile(`(^|/)\.env[^/]*$`)
+	// "Feature flag: NAME" / "Feature flag: none" in a pull request's description
+	declaredFlagRe = regexp.MustCompile(`(?im)^[ \t>*_#-]*feature[ _-]?flags?[ \t*_]*[:=][ \t]*(.*)$`)
 )
+
+// parseDeclaredFlag reads the flag a pull request's description names: the
+// flag, "-" for none, "" when it says nothing (or only the template's placeholder).
+func parseDeclaredFlag(body string) string {
+	for _, m := range declaredFlagRe.FindAllStringSubmatch(body, -1) {
+		v := strings.TrimSpace(strings.NewReplacer("`", " ", "*", " ", "<", " ", ">", " ", "[", " ", "]", " ").Replace(m[1]))
+		for _, t := range upperTokenRe.FindAllString(v, -1) {
+			switch t {
+			case "FLAG_NAME", "FEATURE_FLAG", "YOUR_FLAG", "FLAG_NAME_ENABLED", "MY_FLAG":
+				continue
+			}
+			if flagNameRe.MatchString(t) {
+				return t
+			}
+		}
+		low := strings.ToLower(strings.Trim(v, " .-_"))
+		if low == "" && strings.Contains(v, "-") {
+			return "-"
+		}
+		for _, w := range []string{"none", "no flag", "no", "n/a", "na", "nema", "not needed", "not behind a flag"} {
+			if low == w || (strings.HasPrefix(low, w+" ") && w != "no") || strings.HasPrefix(low, w+",") || strings.HasPrefix(low, w+".") {
+				return "-"
+			}
+		}
+	}
+	return ""
+}
 
 func cleanFlagEnvs(in []flagEnv) ([]flagEnv, error) {
 	if len(in) > 8 {
@@ -588,26 +617,27 @@ func (f *flagState) allUnset(envs []flagEnv, prod bool) bool {
 
 // prFlagTokens: per pull request (lower-case repo#number), the names its lines use and those it sets in env files.
 type prTokens struct {
-	tokens map[string]int
-	env    map[string]bool
+	tokens   map[string]int
+	env      map[string]bool
+	declared string // its description: a flag, "-" (none) or "" (nothing said)
 }
 
 func prKey(repo string, n int) string { return strings.ToLower(repo) + "#" + strconv.Itoa(n) }
 
 func (s *Server) teamPRTokens(ctx context.Context, teamID int64) map[string]*prTokens {
 	out := map[string]*prTokens{}
-	rows, err := s.store.DB.QueryContext(ctx, `SELECT repo, number, tokens, env FROM pr_flags WHERE team_id = ? AND error = ''`, teamID)
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT repo, number, tokens, env, declared FROM pr_flags WHERE team_id = ? AND error = ''`, teamID)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var repo, tok, env string
+		var repo, tok, env, declared string
 		var n int
-		if rows.Scan(&repo, &n, &tok, &env) != nil {
+		if rows.Scan(&repo, &n, &tok, &env, &declared) != nil {
 			continue
 		}
-		p := &prTokens{tokens: map[string]int{}, env: map[string]bool{}}
+		p := &prTokens{tokens: map[string]int{}, env: map[string]bool{}, declared: declared}
 		_ = json.Unmarshal([]byte(tok), &p.tokens)
 		var names []string
 		_ = json.Unmarshal([]byte(env), &names)
@@ -690,21 +720,27 @@ func (s *Server) fillFlags(ctx context.Context, teamID int64, rows map[int64]*sh
 	prs := s.issuePRs(ctx, teamID)
 	for _, x := range rows {
 		x.FlagFound = bestFlag(prs[x.ID], tokens, known)
+		x.flagSaid = declaredFlag(prs[x.ID], tokens)
 	}
 	// sub-issues' flags count for their issue
 	for _, x := range rows {
 		if x.ParentID == nil {
 			continue
 		}
-		if p := rows[*x.ParentID]; p != nil && p.FlagFound == "" {
+		if p := rows[*x.ParentID]; p != nil && (p.FlagFound == "" || p.flagSaid == "") {
 			var all []string
 			for _, c := range rows {
 				if c.ParentID != nil && *c.ParentID == p.ID {
 					all = append(all, prs[c.ID]...)
 				}
 			}
-			if f := bestFlag(all, tokens, known); f != "" {
-				p.FlagFound, p.foundFromSubs = f, true
+			if p.FlagFound == "" {
+				if f := bestFlag(all, tokens, known); f != "" {
+					p.FlagFound, p.foundFromSubs = f, true
+				}
+			}
+			if p.flagSaid == "" {
+				p.flagSaid = declaredFlag(all, tokens)
 			}
 		}
 	}
@@ -746,6 +782,13 @@ func (s *Server) fillFlags(ctx context.Context, teamID int64, rows map[int64]*sh
 		case "none":
 			return "", "none", true
 		}
+		switch x.flagSaid { // what its pull requests' descriptions say
+		case "":
+		case "-":
+			return "", "pr-none", true
+		default:
+			return x.flagSaid, "pr-said", true
+		}
 		if x.FlagFound != "" {
 			if x.foundFromSubs {
 				return x.FlagFound, "sub-issues", true
@@ -777,7 +820,7 @@ func (s *Server) fillFlags(ctx context.Context, teamID int64, rows map[int64]*sh
 				f, from = ef, "epic"
 			}
 		}
-		if f == "" && from != "none" {
+		if f == "" && from != "none" && from != "pr-none" {
 			from = ""
 		}
 		x.Flag, x.FlagFrom = f, from
@@ -789,6 +832,74 @@ func (s *Server) fillFlags(ctx context.Context, teamID int64, rows map[int64]*sh
 			}
 		}
 	}
+}
+
+// declaredFlag: what the pull requests' descriptions say ("Feature flag:
+// NAME" wins over "none"; "" when none of them says anything).
+func declaredFlag(prs []string, tokens map[string]*prTokens) string {
+	none := false
+	for _, k := range prs {
+		p := tokens[k]
+		if p == nil {
+			continue
+		}
+		switch p.declared {
+		case "":
+		case "-":
+			none = true
+		default:
+			return p.declared
+		}
+	}
+	if none {
+		return "-"
+	}
+	return ""
+}
+
+// flagOpenIssues: the team's issues not done yet (the Releases lists don't
+// hold them) whose flag is known: from their pull requests, set by hand, or
+// their epic's. The Feature flags panel lists them with the flag.
+func (s *Server) flagOpenIssues(ctx context.Context, teamID int64, rows map[int64]*shipRow) map[int64]*shipRow {
+	out := map[int64]*shipRow{}
+	r, err := s.store.DB.QueryContext(ctx, `SELECT i.id, t.key, i.number, i.title, ws.type, ws.name, i.assignee_id, e.id,
+		CASE WHEN e.id IS NULL THEN '' ELSE t.key || '-' || e.number END, COALESCE(e.title, ''), COALESCE(sh.flag_mode, ''), COALESCE(sh.flag, '')
+		FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id
+		LEFT JOIN issue_ship sh ON sh.issue_id = i.id
+		LEFT JOIN issues e ON e.id = i.epic_id AND e.team_id = i.team_id AND e.is_epic = 1 AND e.deleted_at IS NULL
+		WHERE i.team_id = ? AND i.deleted_at IS NULL AND i.is_epic = 0 AND i.parent_id IS NULL AND ws.type NOT IN ('completed', 'canceled')
+		  AND (EXISTS (SELECT 1 FROM attachments a WHERE a.issue_id = i.id AND a.kind = 'pull_request') OR sh.flag_mode = 'set'
+		       OR EXISTS (SELECT 1 FROM issue_ship es WHERE es.issue_id = e.id AND es.flag_mode = 'set'))
+		LIMIT 2000`, teamID)
+	if err != nil {
+		return out
+	}
+	for r.Next() {
+		x := &shipRow{}
+		var key string
+		var num int64
+		var assignee, epic sql.NullInt64
+		if r.Scan(&x.ID, &key, &num, &x.Title, &x.StateType, &x.StateName, &assignee, &epic, &x.EpicIdent, &x.EpicTitle, &x.FlagMode, &x.ownFlag) != nil {
+			continue
+		}
+		if rows[x.ID] != nil {
+			continue
+		}
+		if x.FlagMode != "set" {
+			x.ownFlag = ""
+		}
+		x.Identifier = key + "-" + strconv.FormatInt(num, 10)
+		x.AssigneeID, x.EpicID = nullP(assignee), nullP(epic)
+		out[x.ID] = x
+	}
+	r.Close()
+	s.fillFlags(ctx, teamID, out)
+	for id, x := range out {
+		if x.Flag == "" {
+			delete(out, id)
+		}
+	}
+	return out
 }
 
 // flagsView: the Feature flags panel — every flag, its values, the issues behind it.
@@ -819,14 +930,38 @@ func (s *Server) flagsView(ctx context.Context, teamID int64, st releaseSettings
 		envs = append(envs, o)
 	}
 	issues := map[string][]int64{}
+	next := map[string][]int64{}
 	for _, x := range rows {
 		if x.Flag != "" && x.ParentID == nil && !x.isEpic {
 			issues[x.Flag] = append(issues[x.Flag], x.ID)
+			if x.Next {
+				next[x.Flag] = append(next[x.Flag], x.ID)
+			}
 		}
 	}
+	// issues not done yet with a flag: listed with it too
+	type openOut struct {
+		ID         int64  `json:"id"`
+		Identifier string `json:"identifier"`
+		Title      string `json:"title"`
+		StateType  string `json:"state_type"`
+		StateName  string `json:"state_name"`
+		AssigneeID *int64 `json:"assignee_id"`
+		EpicIdent  string `json:"epic_identifier,omitempty"`
+		EpicTitle  string `json:"epic_title,omitempty"`
+		Flag       string `json:"flag"`
+		FlagFrom   string `json:"flag_from"`
+	}
+	open := []openOut{}
+	for _, x := range s.flagOpenIssues(ctx, teamID, rows) {
+		issues[x.Flag] = append(issues[x.Flag], x.ID)
+		open = append(open, openOut{x.ID, x.Identifier, x.Title, x.StateType, x.StateName, x.AssigneeID, x.EpicIdent, x.EpicTitle, x.Flag, x.FlagFrom})
+	}
+	sort.Slice(open, func(i, j int) bool { return open[i].ID > open[j].ID })
 	type flagOut struct {
 		*flagState
 		Issues []int64 `json:"issues"`
+		Next   []int64 `json:"next"` // of its issues, those in the next push
 	}
 	list := []flagOut{}
 	for _, f := range s.flagStates(ctx, teamID, st.FlagEnvs) {
@@ -838,10 +973,24 @@ func (s *Server) flagsView(ctx context.Context, teamID int64, st releaseSettings
 			ids = []int64{}
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] > ids[j] })
-		list = append(list, flagOut{f, ids})
+		nx := next[f.Name]
+		if nx == nil {
+			nx = []int64{}
+		}
+		list = append(list, flagOut{f, ids, nx})
+		delete(issues, f.Name)
+	}
+	// flags the issues name that no env file has (a pull request said so, or set by hand)
+	for name, ids := range issues {
+		nx := next[name]
+		if nx == nil {
+			nx = []int64{}
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] > ids[j] })
+		list = append(list, flagOut{&flagState{Name: name, Envs: map[string]string{}, Changed: map[string]string{}, Dev: "unset", Prod: "unset"}, ids, nx})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
-	return map[string]any{"envs": envs, "list": list}
+	return map[string]any{"envs": envs, "list": list, "open": open}
 }
 
 // ---------- the flags a pull request touches ----------
@@ -854,28 +1003,38 @@ func (s *Server) readPRFlags(ctx context.Context, team *store.Team, limit int) {
 	if !st.Enabled || tok == "" || len(st.FlagEnvs) == 0 {
 		return
 	}
-	rows, err := s.store.DB.QueryContext(ctx, `SELECT DISTINCT a.url FROM attachments a JOIN issues i ON i.id = a.issue_id
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT a.url, MAX(a.state IN ('merged', 'closed')) FROM attachments a JOIN issues i ON i.id = a.issue_id
 		WHERE a.kind = 'pull_request' AND i.team_id = ? AND i.deleted_at IS NULL AND a.url LIKE 'https://github.com/%'
 		  AND (i.completed_at IS NULL OR i.completed_at >= ?)
-		ORDER BY a.id DESC LIMIT 2000`, team.ID, st.Since)
+		GROUP BY a.url ORDER BY MAX(a.id) DESC LIMIT 2000`, team.ID, st.Since)
 	if err != nil {
 		return
 	}
 	var urls []string
+	finished := map[string]bool{} // merged or closed: what it says won't change
 	for rows.Next() {
 		var u string
-		if rows.Scan(&u) == nil {
+		var fin bool
+		if rows.Scan(&u, &fin) == nil {
 			urls = append(urls, u)
+			if ref, ok := parsePRURL(u); ok && fin {
+				finished[prKey(ref.fullName(), ref.Number)] = true
+			}
 		}
 	}
 	rows.Close()
+	// read already: a finished one for good, an open one for a day (its
+	// description may get its "Feature flag:" line later), a failed one for a day
 	done := map[string]bool{}
-	if r, err := s.store.DB.QueryContext(ctx, `SELECT repo, number FROM pr_flags WHERE team_id = ? AND (error = '' OR read_at > ?)`, team.ID, time.Now().Add(-24*time.Hour).UTC().Format(time.RFC3339Nano)); err == nil {
+	dayAgo := time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	if r, err := s.store.DB.QueryContext(ctx, `SELECT repo, number, error = '' AND body_read = 1, read_at > ? FROM pr_flags WHERE team_id = ?`, dayAgo, team.ID); err == nil {
 		for r.Next() {
 			var repo string
 			var n int
-			if r.Scan(&repo, &n) == nil {
-				done[prKey(repo, n)] = true
+			var ok, recent bool
+			if r.Scan(&repo, &n, &ok, &recent) == nil {
+				k := prKey(repo, n)
+				done[k] = recent || (ok && finished[k])
 			}
 		}
 		r.Close()
@@ -892,15 +1051,25 @@ func (s *Server) readPRFlags(ctx context.Context, team *store.Team, limit int) {
 		}
 		read++
 		toks, env, err := prChangedNames(ctx, tok, ref.fullName(), ref.Number)
+		declared, bodyRead := "", 0
+		if err == nil { // its description (failing that, read again in a day)
+			var pr struct {
+				Body string `json:"body"`
+			}
+			if githubGet(ctx, tok, fmt.Sprintf("/repos/%s/pulls/%d", ref.fullName(), ref.Number), &pr) == nil {
+				declared, bodyRead = parseDeclaredFlag(pr.Body), 1
+			}
+		}
 		msg := ""
 		if err != nil {
 			msg = err.Error()
 		}
 		tb, _ := json.Marshal(toks)
 		eb, _ := json.Marshal(env)
-		_, _ = s.store.DB.ExecContext(ctx, `INSERT INTO pr_flags (team_id, repo, number, tokens, env, read_at, error) VALUES (?,?,?,?,?,?,?)
-			ON CONFLICT(team_id, repo, number) DO UPDATE SET tokens = excluded.tokens, env = excluded.env, read_at = excluded.read_at, error = excluded.error`,
-			team.ID, ref.fullName(), ref.Number, string(tb), string(eb), store.Now(), msg)
+		_, _ = s.store.DB.ExecContext(ctx, `INSERT INTO pr_flags (team_id, repo, number, tokens, env, read_at, error, declared, body_read) VALUES (?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(team_id, repo, number) DO UPDATE SET tokens = excluded.tokens, env = excluded.env, read_at = excluded.read_at, error = excluded.error,
+			declared = excluded.declared, body_read = excluded.body_read`,
+			team.ID, ref.fullName(), ref.Number, string(tb), string(eb), store.Now(), msg, declared, bodyRead)
 	}
 }
 

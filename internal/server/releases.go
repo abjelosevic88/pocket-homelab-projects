@@ -542,7 +542,7 @@ type shipRow struct {
 	// The feature flag it sits behind and that flag's state.
 	FlagMode     string     `json:"flag_mode"` // '' found by itself | set | none
 	Flag         string     `json:"flag"`      // the flag in effect ('' = none known)
-	FlagFrom     string     `json:"flag_from"` // set | pr | sub-issues | issue | epic
+	FlagFrom     string     `json:"flag_from"` // set | none | pr-said | pr-none | pr | sub-issues | issue | epic
 	FlagState    *flagState `json:"flag_state"`
 	FlagFound    string     `json:"flag_found,omitempty"` // the flag its pull requests (or its sub-issues') point to
 	ReleaseID    *int64     `json:"release_id"`
@@ -568,6 +568,8 @@ type shipRow struct {
 	reminded bool
 	// its flag was found in its sub-issues' pull requests
 	foundFromSubs bool
+	// what its pull requests' descriptions say: a flag, "-" (none) or ""
+	flagSaid string
 }
 
 func (r *shipRow) tested() bool     { return r.TestedAt != nil }
