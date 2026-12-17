@@ -23,6 +23,7 @@ import (
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-projects/internal/config"
+	"github.com/abjelosevic88/pocket-homelab-projects/internal/mail"
 	"github.com/abjelosevic88/pocket-homelab-projects/internal/store"
 )
 
@@ -59,12 +60,18 @@ type Server struct {
 	tabs   map[int64]map[string]time.Time // person → workspace a window shows ("" = here) → last said (workspace_guard.go)
 
 	hub *hub // live change stream
+
+	mailer *mail.Mailer // e-mail (SMTP); not Ready() without SMTP_HOST
 }
 
 // New creates a server.
 func New(cfg *config.Config, st *store.Store, log *slog.Logger, webFS fs.FS) *Server {
 	ua := "PocketProjects/" + Version + " (+https://github.com/abjelosevic88/pocket-homelab-projects)"
 	s := &Server{cfg: cfg, store: st, log: log, webFS: webFS, started: time.Now(), hub: newHub()}
+	s.mailer = &mail.Mailer{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Pass: cfg.SMTPPass, From: cfg.SMTPFrom}
+	if s.mailer.From == "" && cfg.SMTPUser != "" && strings.Contains(cfg.SMTPUser, "@") {
+		s.mailer.From = "Pocket Projects <" + cfg.SMTPUser + ">"
+	}
 	s.http = &http.Client{Timeout: 60 * time.Second}
 	s.core = core.New(cfg.CoreURL, core.Options{DB: st.DB, TokenFile: cfg.DataDir + "/core.token", UserAgent: ua, ServiceCache: time.Minute, ServiceStale: 15 * time.Minute})
 	s.oidc = &oidcProvider{issuerURL: cfg.OIDCIssuer}

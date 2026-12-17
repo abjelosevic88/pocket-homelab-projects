@@ -14,7 +14,7 @@ import { Confirm, Empty, errMsg, Field, Loading, MenuButton, Prompt, Spinner, Sw
 import { Section, StatusDot } from '../settings/common'
 import { ReadOnly, type TabProps } from './common'
 
-interface SettingsOut { settings: ReleaseSettings; slack_channels: { id: number; name: string }[]; has_github_token: boolean; repos: string[]; last_check: { at: string; error: string; found: number } | null }
+interface SettingsOut { settings: ReleaseSettings; slack_channels: { id: number; name: string }[]; has_github_token: boolean; repos: string[]; last_check: { at: string; error: string; found: number } | null; email_ready?: boolean }
 
 export function ReleasesTab({ team, admin, canWrite }: TabProps) {
   const app = useApp()
@@ -27,7 +27,7 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
   const [importing, setImporting] = useState(false)
   if (data.error) return <div className="callout danger"><Icon name="alert" size={15} /><span>{/404|not found/i.test(data.error) ? 'This workspace has no Releases yet: it needs Pocket Projects 0.65 or newer.' : data.error}</span></div>
   if (!data.data) return <Loading />
-  const { settings: st, slack_channels: channels, has_github_token: hasToken, repos, last_check: lastCheck } = data.data
+  const { settings: st, slack_channels: channels, has_github_token: hasToken, repos, last_check: lastCheck, email_ready: emailReady } = data.data
   const save = async (body: Record<string, unknown>, ok?: string) => {
     try {
       const r = await api.put<{ settings: ReleaseSettings }>(`${V1}/teams/${team.key}/releases/settings`, body)
@@ -101,6 +101,12 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
               <Select value={st.test_days || 7} disabled={!admin} label="Days to test" onChange={v => save({ test_days: v }, `${v} days to test`)}
                 options={[3, 5, 7, 10, 14].map(n => ({ value: n, label: `${n} days` }))} />
             </Field>}
+            {testers.size > 0 && <label className="row"><Switch label="E-mail the daily list" checked={st.test_email !== false} disabled={!admin}
+              onChange={v => save({ test_email: v }, v ? 'The testers get the daily list by e-mail too' : 'The daily list stays in the inbox')} />
+              <span>E-mail the testers their daily list <span className="muted small">({emailReady ? 'what to test by tomorrow first, with links; also in their inbox' : 'this server can’t send e-mail yet: set SMTP_HOST, SMTP_USER, SMTP_PASSWORD and SMTP_FROM; until then the list goes to their inbox'})</span></span></label>}
+            <label className="row"><Switch label="Engineer tested from checks" checked={!!st.auto_tested} disabled={!admin}
+              onChange={v => save({ auto_tested: v }, v ? 'Engineer tested is ticked once a done issue’s pull requests are merged and their checks passed' : 'Engineer tested is ticked by hand only')} />
+              <span>Tick Engineer tested when the checks pass <span className="muted small">(a done issue whose pull requests are all merged and whose checks all passed; issues without checks or with a failed one stay for the engineer)</span></span></label>
             <div className="ui-magic">
               <div className="ui-sublabel">What it needs</div>
               <ul>

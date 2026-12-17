@@ -76,6 +76,11 @@ type releaseSettings struct {
 	Testers  []int64   `json:"testers"`
 	TestDays int       `json:"test_days"`
 	FlagEnvs []flagEnv `json:"flag_envs"` // where feature flags are read (none = no flags)
+	// AutoTested: Engineer tested is ticked by itself once all of a done
+	// issue's pull requests are merged and their checks passed.
+	AutoTested bool `json:"auto_tested"`
+	// TestEmail: the testers' daily list also goes by e-mail (when the server can send it).
+	TestEmail bool `json:"test_email"`
 }
 
 // userTesting: the team's issues need a user test before they are announced.
@@ -85,10 +90,10 @@ func (s *Server) releaseSettingsOf(ctx context.Context, teamID int64) releaseSet
 	var st releaseSettings
 	var ch sql.NullInt64
 	var ann, skip, testers, envs string
-	err := s.store.DB.QueryRowContext(ctx, `SELECT enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs FROM team_releases WHERE team_id = ?`, teamID).
-		Scan(&st.Enabled, &st.Repo, &ch, &ann, &st.Since, &st.Branch, &skip, &testers, &st.TestDays, &envs)
+	err := s.store.DB.QueryRowContext(ctx, `SELECT enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs, auto_tested, test_email FROM team_releases WHERE team_id = ?`, teamID).
+		Scan(&st.Enabled, &st.Repo, &ch, &ann, &st.Since, &st.Branch, &skip, &testers, &st.TestDays, &envs, &st.AutoTested, &st.TestEmail)
 	if err != nil {
-		return releaseSettings{Announcers: []int64{}, SkipLabels: []int64{}, Testers: []int64{}, TestDays: 7, FlagEnvs: []flagEnv{}}
+		return releaseSettings{Announcers: []int64{}, SkipLabels: []int64{}, Testers: []int64{}, TestDays: 7, FlagEnvs: []flagEnv{}, TestEmail: true}
 	}
 	_ = json.Unmarshal([]byte(testers), &st.Testers)
 	if st.Testers == nil {
@@ -132,11 +137,12 @@ func (s *Server) saveReleaseSettings(ctx context.Context, teamID int64, st relea
 	}
 	testers, _ := json.Marshal(st.Testers)
 	envs, _ := json.Marshal(st.FlagEnvs)
-	_, err := s.store.DB.ExecContext(ctx, `INSERT INTO team_releases (team_id, enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.store.DB.ExecContext(ctx, `INSERT INTO team_releases (team_id, enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs, auto_tested, test_email, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(team_id) DO UPDATE SET enabled=excluded.enabled, repo=excluded.repo, slack_channel_id=excluded.slack_channel_id,
 		announcers=excluded.announcers, since=excluded.since, branch=excluded.branch, skip_labels=excluded.skip_labels,
-		testers=excluded.testers, test_days=excluded.test_days, flag_envs=excluded.flag_envs, updated_at=excluded.updated_at`,
-		teamID, st.Enabled, st.Repo, ptrArgI(st.SlackChannelID), string(ann), st.Since, st.Branch, string(skip), string(testers), st.TestDays, string(envs), store.Now())
+		testers=excluded.testers, test_days=excluded.test_days, flag_envs=excluded.flag_envs,
+		auto_tested=excluded.auto_tested, test_email=excluded.test_email, updated_at=excluded.updated_at`,
+		teamID, st.Enabled, st.Repo, ptrArgI(st.SlackChannelID), string(ann), st.Since, st.Branch, string(skip), string(testers), st.TestDays, string(envs), st.AutoTested, st.TestEmail, store.Now())
 	return err
 }
 
@@ -199,7 +205,7 @@ func (s *Server) handleReleaseSettings(w http.ResponseWriter, r *http.Request) {
 		check = &c
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"settings": st, "slack_channels": channels,
-		"has_github_token": s.store.TeamGitHubToken(ctx, t.ID) != "", "repos": s.teamRepos(ctx, t.ID), "last_check": check})
+		"has_github_token": s.store.TeamGitHubToken(ctx, t.ID) != "", "email_ready": s.mailer.Ready(), "repos": s.teamRepos(ctx, t.ID), "last_check": check})
 }
 
 // teamRepos lists the GitHub repositories the team's pull requests come from (newest first).
@@ -246,6 +252,8 @@ func (s *Server) handlePutReleaseSettings(w http.ResponseWriter, r *http.Request
 		Testers        *[]int64   `json:"testers"`
 		TestDays       *int       `json:"test_days"`
 		FlagEnvs       *[]flagEnv `json:"flag_envs"`
+		AutoTested     *bool      `json:"auto_tested"`
+		TestEmail      *bool      `json:"test_email"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -335,6 +343,12 @@ func (s *Server) handlePutReleaseSettings(w http.ResponseWriter, r *http.Request
 			return
 		}
 		st.TestDays = *in.TestDays
+	}
+	if in.AutoTested != nil {
+		st.AutoTested = *in.AutoTested
+	}
+	if in.TestEmail != nil {
+		st.TestEmail = *in.TestEmail
 	}
 	envsChanged := false
 	if in.FlagEnvs != nil {
@@ -520,6 +534,11 @@ type shipRow struct {
 	UserTestedBy   *int64  `json:"user_tested_by"`
 	UserTestedFrom string  `json:"user_tested_from,omitempty"`
 	SubUserTested  int     `json:"sub_user_tested"`
+	// Handed over to the user testers (itself, or its epic: HandedFrom "epic").
+	HandedOverAt *string `json:"handed_over_at"`
+	HandedOverBy *int64  `json:"handed_over_by"`
+	HandedFrom   string  `json:"handed_from,omitempty"`
+	TestedCI     string  `json:"tested_ci,omitempty"` // "checks": Engineer tested ticked by its passing checks
 	// The feature flag it sits behind and that flag's state.
 	FlagMode     string     `json:"flag_mode"` // '' found by itself | set | none
 	Flag         string     `json:"flag"`      // the flag in effect ('' = none known)
@@ -617,7 +636,9 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		COALESCE(sh.requested, ''), sh.client_id, COALESCE(c.name, ''), COALESCE(sh.requested_user, ''),
 		sh.tested_at, sh.tested_by, sh.release_id, COALESCE(rl.version, ''), rl.published_at, sh.told_at, sh.told_by,
 		sh.user_tested_at, sh.user_tested_by, sh.test_reminded_at IS NOT NULL, COALESCE(sh.flag_mode, ''), COALESCE(sh.flag, ''),
-		e.id, CASE WHEN e.id IS NULL THEN '' ELSE t.key || '-' || e.number END, COALESCE(e.title, '')
+		e.id, CASE WHEN e.id IS NULL THEN '' ELSE t.key || '-' || e.number END, COALESCE(e.title, ''),
+		sh.handed_over_at, sh.handed_over_by, COALESCE(sh.tested_ci, ''),
+		(SELECT eh.handed_over_at FROM issue_ship eh WHERE eh.issue_id = e.id), (SELECT eh.handed_over_by FROM issue_ship eh WHERE eh.issue_id = e.id)
 		FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id
 		LEFT JOIN issues e ON e.id = i.epic_id AND e.team_id = i.team_id AND e.is_epic = 1 AND e.deleted_at IS NULL
 		LEFT JOIN projects p ON p.id = i.project_id
@@ -637,13 +658,18 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		x := &shipRow{}
 		var key string
 		var num int64
-		var parent, assignee, project, client, testedBy, rel, toldBy, userBy, epic sql.NullInt64
-		var completed, tested, relAt, told, userAt sql.NullString
+		var parent, assignee, project, client, testedBy, rel, toldBy, userBy, epic, handBy, epicHandBy sql.NullInt64
+		var completed, tested, relAt, told, userAt, handAt, epicHandAt sql.NullString
 		var ticked, labeled bool
 		if err := rows.Scan(&ticked, &labeled, &x.PRs, &x.ID, &key, &num, &x.Title, &x.StateID, &x.StateType, &x.StateName, &parent, &assignee, &project, &x.ProjectName, &completed, &x.isEpic,
 			&x.Requested, &client, &x.ClientName, &x.RequestedUser, &tested, &testedBy, &rel, &x.Version, &relAt, &told, &toldBy,
-			&userAt, &userBy, &x.reminded, &x.FlagMode, &x.ownFlag, &epic, &x.EpicIdent, &x.EpicTitle); err != nil {
+			&userAt, &userBy, &x.reminded, &x.FlagMode, &x.ownFlag, &epic, &x.EpicIdent, &x.EpicTitle,
+			&handAt, &handBy, &x.TestedCI, &epicHandAt, &epicHandBy); err != nil {
 			return nil, err
+		}
+		x.HandedOverAt, x.HandedOverBy = nullS(handAt), nullP(handBy)
+		if x.HandedOverAt == nil && epicHandAt.Valid {
+			x.HandedOverAt, x.HandedOverBy, x.HandedFrom = nullS(epicHandAt), nullP(epicHandBy), "epic"
 		}
 		x.UserTestedAt, x.UserTestedBy, x.EpicID = nullS(userAt), nullP(userBy), nullP(epic)
 		x.ownUser = x.UserTestedAt
@@ -818,6 +844,7 @@ func (s *Server) handlePutIssueRelease(w http.ResponseWriter, r *http.Request) {
 		UserTested    *bool   `json:"user_tested"`
 		FlagMode      *string `json:"flag_mode"` // '' found by itself | set | none
 		Flag          *string `json:"flag"`
+		HandedOver    *bool   `json:"handed_over"` // to the user testers (an epic: all its issues)
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -913,7 +940,7 @@ func (s *Server) handlePutIssueRelease(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, http.StatusConflict, "users were already told about it: untick Users told first")
 				return
 			}
-			res, _ := s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET tested_at = NULL, tested_by = NULL, test_reminded_at = NULL, updated_at = ? WHERE issue_id = ? AND tested_at IS NOT NULL`, store.Now(), is.ID)
+			res, _ := s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET tested_at = NULL, tested_by = NULL, tested_ci = '', test_reminded_at = NULL, updated_at = ? WHERE issue_id = ? AND tested_at IS NOT NULL`, store.Now(), is.ID)
 			if n, _ := res.RowsAffected(); n > 0 {
 				hist("tested", "0", "")
 			}
@@ -943,6 +970,28 @@ func (s *Server) handlePutIssueRelease(w http.ResponseWriter, r *http.Request) {
 			res, _ := s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET user_tested_at = NULL, user_tested_by = NULL, updated_at = ? WHERE issue_id = ? AND user_tested_at IS NOT NULL`, store.Now(), is.ID)
 			if n, _ := res.RowsAffected(); n > 0 {
 				hist("user_tested", "0", "")
+			}
+		}
+	}
+	if in.HandedOver != nil {
+		if !st.userTesting() {
+			writeErr(w, http.StatusBadRequest, "the team has no user testers (Team settings → Releases)")
+			return
+		}
+		if *in.HandedOver {
+			res, err := s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET handed_over_at = ?, handed_over_by = ?, updated_at = ? WHERE issue_id = ? AND handed_over_at IS NULL`, store.Now(), uid, store.Now(), is.ID)
+			if err != nil {
+				s.fail(w, err, "release")
+				return
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				hist("handed_over", "1", "")
+			}
+		} else {
+			res, _ := s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET handed_over_at = NULL, handed_over_by = NULL,
+				test_reminded_at = CASE WHEN tested_at IS NULL THEN NULL ELSE test_reminded_at END, updated_at = ? WHERE issue_id = ? AND handed_over_at IS NOT NULL`, store.Now(), is.ID)
+			if n, _ := res.RowsAffected(); n > 0 {
+				hist("handed_over", "0", "")
 			}
 		}
 	}
@@ -1012,7 +1061,7 @@ func (s *Server) handlePutIssueRelease(w http.ResponseWriter, r *http.Request) {
 	if is.ParentID != nil {
 		ids = append(ids, *is.ParentID) // its issue's roll-up changed too
 	}
-	if in.FlagMode != nil && is.IsEpic { // its issues may take its flag
+	if (in.FlagMode != nil || in.HandedOver != nil) && is.IsEpic { // its issues take its flag and its hand-over
 		ids = append(ids, s.epicIssueIDs(ctx, is.ID)...)
 	}
 	s.send(ctx, change{Kind: "issue", TeamIDs: []int64{is.TeamID}, IDs: ids, ActorID: uid})
@@ -1119,17 +1168,18 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 	newest(next, func(x *shipRow) string { return val(x.CompletedAt) })
 	newest(told, func(x *shipRow) string { return val(x.ToldAt) })
 	newest(flagOff, func(x *shipRow) string { return val(x.ReleasedAt) })
-	// to test: the longest waiting first
-	sort.Slice(toTest, func(i, j int) bool {
-		if a, b := val(toTest[i].TestedAt), val(toTest[j].TestedAt); a != b {
-			return a < b
-		}
-		return toTest[i].ID < toTest[j].ID
-	})
 	tests := map[int64]*testInfo{}
 	for _, x := range toTest {
 		tests[x.ID] = s.testInfo(st, x)
 	}
+	// to test: the longest waiting first
+	sort.Slice(toTest, func(i, j int) bool {
+		if a, b := tests[toTest[i].ID].Since, tests[toTest[j].ID].Since; a != b {
+			return a < b
+		}
+		return toTest[i].ID < toTest[j].ID
+	})
+	testingEpics := epicsInUserTest(toTest)
 	// the next push: how many of its issues are not tested yet (by the engineer or a user tester)
 	untested, inUserTest := 0, 0
 	for _, x := range next {
@@ -1158,7 +1208,7 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 		"can_user_test": canUserTest(st, a),
 		"slack_channel": channel, "ready": ready, "next": next, "waiting": waiting, "told": told, "releases": rels, "clients": clients,
 		"pending": pending, "flag_off": flagOff, "to_test": toTest, "tests": tests, "next_untested": untested, "next_in_user_test": inUserTest,
-		"epics": s.teamEpicList(ctx, t.ID), "flags": s.flagsView(ctx, t.ID, st, rows),
+		"epics": s.teamEpicList(ctx, t.ID), "flags": s.flagsView(ctx, t.ID, st, rows), "testing_epics": testingEpics,
 	})
 }
 
@@ -1944,6 +1994,7 @@ func (s *Server) releaseLoop(ctx context.Context) {
 				s.pendingOf(ctx, t, true)
 				s.flagsDue(ctx, t)
 				s.readPRFlags(ctx, t, 30)
+				s.autoTest(ctx, t, 15)
 			}
 		}
 	}

@@ -134,6 +134,53 @@ type ghUser struct {
 	Type  string `json:"type"`
 }
 
+// githubChecks reads a commit's check runs and commit statuses (repo is "/repos/owner/name").
+func githubChecks(ctx context.Context, token, repo, sha string) ([]prCheck, []string) {
+	checks := []prCheck{}
+	var errs []string
+	var runs struct {
+		CheckRuns []struct {
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
+			HTMLURL    string `json:"html_url"`
+			DetailsURL string `json:"details_url"`
+			Output     struct {
+				Title string `json:"title"`
+			} `json:"output"`
+		} `json:"check_runs"`
+	}
+	if err := githubGet(ctx, token, repo+"/commits/"+sha+"/check-runs?per_page=100", &runs); err != nil {
+		errs = append(errs, "checks: "+err.Error())
+	}
+	for _, c := range runs.CheckRuns {
+		st := "pending"
+		if c.Status == "completed" {
+			st = checkConclusion(c.Conclusion)
+		}
+		checks = append(checks, prCheck{Name: c.Name, State: st, URL: firstNonEmpty(c.HTMLURL, c.DetailsURL), Summary: c.Output.Title})
+	}
+	var status struct {
+		Statuses []struct {
+			Context     string `json:"context"`
+			State       string `json:"state"`
+			TargetURL   string `json:"target_url"`
+			Description string `json:"description"`
+		} `json:"statuses"`
+	}
+	if err := githubGet(ctx, token, repo+"/commits/"+sha+"/status", &status); err != nil {
+		errs = append(errs, "statuses: "+err.Error())
+	}
+	for _, c := range status.Statuses { // newest per context
+		st := map[string]string{"success": "passed", "failure": "failed", "error": "failed"}[c.State]
+		if st == "" {
+			st = "pending"
+		}
+		checks = append(checks, prCheck{Name: c.Context, State: st, URL: c.TargetURL, Summary: c.Description})
+	}
+	return checks, errs
+}
+
 func githubPRDetails(ctx context.Context, token string, ref prRef) prDetails {
 	d := prDetails{Checks: []prCheck{}, Comments: []prComment{}, ChecksState: "none"}
 	repo := "/repos/" + url.PathEscape(ref.Owner) + "/" + url.PathEscape(ref.Repo)
@@ -151,46 +198,7 @@ func githubPRDetails(ctx context.Context, token string, ref prRef) prDetails {
 	d.Title, d.Branch = pr.Title, pr.Head.Ref
 	var errs []string
 	if pr.Head.SHA != "" {
-		var runs struct {
-			CheckRuns []struct {
-				Name       string `json:"name"`
-				Status     string `json:"status"`
-				Conclusion string `json:"conclusion"`
-				HTMLURL    string `json:"html_url"`
-				DetailsURL string `json:"details_url"`
-				Output     struct {
-					Title string `json:"title"`
-				} `json:"output"`
-			} `json:"check_runs"`
-		}
-		if err := githubGet(ctx, token, repo+"/commits/"+pr.Head.SHA+"/check-runs?per_page=100", &runs); err != nil {
-			errs = append(errs, "checks: "+err.Error())
-		}
-		for _, c := range runs.CheckRuns {
-			st := "pending"
-			if c.Status == "completed" {
-				st = checkConclusion(c.Conclusion)
-			}
-			d.Checks = append(d.Checks, prCheck{Name: c.Name, State: st, URL: firstNonEmpty(c.HTMLURL, c.DetailsURL), Summary: c.Output.Title})
-		}
-		var status struct {
-			Statuses []struct {
-				Context     string `json:"context"`
-				State       string `json:"state"`
-				TargetURL   string `json:"target_url"`
-				Description string `json:"description"`
-			} `json:"statuses"`
-		}
-		if err := githubGet(ctx, token, repo+"/commits/"+pr.Head.SHA+"/status", &status); err != nil {
-			errs = append(errs, "statuses: "+err.Error())
-		}
-		for _, c := range status.Statuses { // newest per context
-			st := map[string]string{"success": "passed", "failure": "failed", "error": "failed"}[c.State]
-			if st == "" {
-				st = "pending"
-			}
-			d.Checks = append(d.Checks, prCheck{Name: c.Context, State: st, URL: c.TargetURL, Summary: c.Description})
-		}
+		d.Checks, errs = githubChecks(ctx, token, repo, pr.Head.SHA)
 	}
 	rank := map[string]int{"failed": 0, "pending": 1, "passed": 2, "skipped": 3}
 	sort.SliceStable(d.Checks, func(i, j int) bool {

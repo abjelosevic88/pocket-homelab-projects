@@ -119,8 +119,8 @@ export default function TeamReleases({ team }: { team: Team }) {
     if (owner && x.assignee_id !== owner) return false
     if (project && (project === -1 ? x.project_id : x.project_id !== project)) return false
     if (epic && (epic === -1 ? x.epic_id : x.epic_id !== epic)) return false
-    if (testing === 'none' && x.tested_at) return false
-    if (testing === 'team' && (!x.tested_at || x.user_tested_at)) return false
+    if (testing === 'none' && (x.tested_at || x.handed_over_at)) return false
+    if (testing === 'team' && ((!x.tested_at && !x.handed_over_at) || x.user_tested_at)) return false
     if (testing === 'user' && !x.user_tested_at) return false
     if (when !== 'all') {
       const at = x.released_at || x.completed_at || ''
@@ -149,8 +149,9 @@ export default function TeamReleases({ team }: { team: Team }) {
   const soon = (v.to_test || []).filter(x => tests[x.id]?.soon || tests[x.id]?.late).length
   const projects = [...new Map(all.filter(x => x.project_id).map(x => [x.project_id!, x.project_name])).entries()].sort((a, b) => a[1].localeCompare(b[1]))
   const nextTesting = (v.next || []).filter(x => tests[x.id])
+  const testingEpics = v.testing_epics || []
 
-  const tick = async (x: ShipRow, body: { tested?: boolean; told?: boolean; no_release?: boolean; user_tested?: boolean }, ok: string) => {
+  const tick = async (x: ShipRow, body: { tested?: boolean; told?: boolean; no_release?: boolean; user_tested?: boolean; handed_over?: boolean }, ok: string) => {
     setBusy(x.id)
     try {
       await putIssueRelease(x.id, body)
@@ -158,6 +159,14 @@ export default function TeamReleases({ team }: { team: Team }) {
       toast(ok, 'ok', { label: 'Undo', run: async () => { await putIssueRelease(x.id, Object.fromEntries(Object.entries(body).map(([k, b]) => [k, !b]))); load() } })
       load()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(0) }
+  }
+  const handOverEpic = async (id: number) => {
+    const e = (v.epics || []).find(x => x.id === id)
+    try {
+      await putIssueRelease(id, { handed_over: true })
+      toast(`${e?.identifier || 'The epic'} is in user testing`, 'ok', { label: 'Undo', run: async () => { await putIssueRelease(id, { handed_over: false }); load() } })
+      load()
+    } catch (err) { toast(errMsg(err), 'err') }
   }
   const tellAll = async (r: ReleaseInfo) => {
     setBusy(-r.id)
@@ -184,7 +193,7 @@ export default function TeamReleases({ team }: { team: Team }) {
     if (x.sub_total) return null
     const user = userTesting && v.can_user_test && !x.user_tested_at
     if (!user && (x.tested_at || !v.can_test)) return null
-    const label = user ? 'Mark user test done' : userTesting ? 'Mark team test done' : 'Mark as tested'
+    const label = user ? 'Mark user tested' : userTesting ? 'Mark engineer tested' : 'Mark as tested'
     return <button type="button" className="btn" disabled={busy === x.id} aria-label={`${label} for ${x.identifier}`}
       title={user ? 'Records that you tried it as a user tester' : undefined}
       onClick={() => tick(x, user ? { user_tested: true } : { tested: true }, user ? `${x.identifier}: your user test is recorded` : `${x.identifier} marked as tested`)}>
@@ -194,13 +203,15 @@ export default function TeamReleases({ team }: { team: Team }) {
   /** Who tested it so far: the team's test and, with user testers, theirs. */
   const testState = (x: ShipRow) => {
     const who = (id?: number | null, from?: string) => from ? 'all parts' : id ? firstName(app.person(id)) : ''
+    const eng = x.tested_ci ? 'checks' : who(x.tested_by, x.tested_from)
     const team = x.tested_at
-      ? <span className="rel-ok" title={`Team test · ${relDay(x.tested_at)}`}><Icon name="check" size={13} />{userTesting ? 'Team' : 'Tested'}{who(x.tested_by, x.tested_from) && ` · ${who(x.tested_by, x.tested_from)}`}</span>
-      : <span className="rel-wait">{x.sub_total ? `${x.sub_tested} of ${x.sub_total} parts tested` : userTesting ? 'Needs team test' : 'Needs testing'}</span>
+      ? <span className="rel-ok" title={`Engineer tested${x.tested_ci ? ' (its checks passed)' : ''} · ${relDay(x.tested_at)}`}><Icon name="check" size={13} />{userTesting ? 'Engineer' : 'Tested'}{eng && ` · ${eng}`}</span>
+      : x.handed_over_at && userTesting ? <span className="muted" title={`Handed over to the user testers ${relDay(x.handed_over_at)}${x.handed_from === 'epic' ? ' with its epic' : ''}`}>Handed over{x.handed_from === 'epic' ? ' with epic' : ''}</span>
+      : <span className="rel-wait">{x.sub_total ? `${x.sub_tested} of ${x.sub_total} parts tested` : userTesting ? 'Needs engineer test' : 'Needs testing'}</span>
     if (!userTesting) return team
     const user = x.user_tested_at
-      ? <span className="rel-ok rel-user-ok" title={`User test · ${relDay(x.user_tested_at)}`}><Icon name="users" size={13} />{who(x.user_tested_by, x.user_tested_from) || 'Users'} tested</span>
-      : <span className="rel-wait">{x.sub_total && x.sub_user_tested ? `${x.sub_user_tested} of ${x.sub_total} user-tested` : 'Not tested by users'}</span>
+      ? <span className="rel-ok rel-user-ok" title={`User tested · ${relDay(x.user_tested_at)}`}><Icon name="users" size={13} />User · {who(x.user_tested_by, x.user_tested_from) || 'tested'}</span>
+      : <span className="rel-wait">{x.sub_total && x.sub_user_tested ? `${x.sub_user_tested} of ${x.sub_total} user-tested` : 'Needs user test'}</span>
     return <>{team}{user}</>
   }
   const testDetails = (x: ShipRow, user = false) => {
@@ -208,10 +219,10 @@ export default function TeamReleases({ team }: { team: Team }) {
     const from = user ? x.user_tested_from : x.tested_from
     const tester = app.person((user ? x.user_tested_by : x.tested_by) ?? null)
     if (at) return <span className="rel-ok"><Icon name="check" size={13} />
-      {from ? 'All sub-issues' : tester ? firstName(tester) : 'Tested'} · {relDay(at)}</span>
+      {from ? 'All sub-issues' : !user && x.tested_ci ? 'Its checks passed' : tester ? firstName(tester) : 'Tested'} · {relDay(at)}</span>
     if (x.sub_total) return `${user ? x.sub_user_tested || 0 : x.sub_tested} of ${x.sub_total} sub-issues tested`
     if (!user) return 'Needs testing'
-    if (!x.tested_at) return 'After the team test'
+    if (!x.tested_at && !x.handed_over_at) return 'After the engineer test or a hand-over'
     const t = tests[x.id]
     if (!t) return 'Pending'
     return <span className={`rel-test-date ${t.late ? 'late' : ''}`}>
@@ -230,6 +241,20 @@ export default function TeamReleases({ team }: { team: Team }) {
     return <button type="button" className="rel-val rel-flag-val" disabled={!can} onClick={open} title={`${x.flag} — ${flagFromWords(x.flag_from)}${envs ? `\n${envs}` : ''}`}>
       <span className={`rel-flag-dot ${st?.prod || 'unset'}`} /><span className="rel-flag-name ellipsis">{x.flag}</span>
       <span className={`rel-flag-st ${st?.prod || 'unset'}`}>{st?.prod === 'on' ? 'On' : st?.prod === 'off' ? 'Off' : st?.prod === 'partial' ? 'Partly' : '?'}</span></button>
+  }
+  /** The row's feature flag: its name and whether it is on in production, or No flag. */
+  const flagChip = (x: ShipRow) => {
+    const st = x.flag_state
+    const can = v.can_test
+    const open = (e: React.MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); if (can) setFlagEdit({ row: x, at: rectOf(e.currentTarget) }) }
+    const envs = st ? Object.entries(st.envs).map(([e, val]) => `${e}: ${val}`).join(' · ') : ''
+    if (!x.flag) return <button type="button" className="rel-chip rel-flag-chip is-empty" disabled={!can} onClick={open}
+      title={x.flag_from === 'none' ? 'Set by hand: it sits behind no flag' : can ? 'No flag found in its pull requests: set one' : 'No flag found in its pull requests'}>
+      <Icon name="flag" size={12} />No flag</button>
+    return <button type="button" className="rel-chip rel-flag-chip" disabled={!can} onClick={open}
+      title={`${x.flag} — ${flagFromWords(x.flag_from)}${envs ? `\n${envs}` : ''}`}>
+      <span className={`rel-flag-dot ${st?.prod || 'unset'}`} /><span className="rel-flag-name ellipsis">{x.flag}</span>
+      <span className={`rel-flag-st ${st?.prod || 'unset'}`}>{st?.prod === 'on' ? 'On in prod' : st?.prod === 'off' ? 'Off in prod' : st?.prod === 'partial' ? 'Partly on' : 'Not set'}</span></button>
   }
   const noRelease = (x: ShipRow) => tick(x, { no_release: true }, `${x.identifier} needs no release`)
   const releasedCell = (x: ShipRow) => {
@@ -278,7 +303,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   }
   const historyStatus = (x: ShipRow) => {
     if (x.told_at) return <span className="rel-ok xsmall"><Icon name="check" size={12} />Announced</span>
-    if (!testsDone(x)) return <span className="rel-wait xsmall">{x.tested_at ? 'Needs user test' : 'Needs testing'}</span>
+    if (!testsDone(x)) return <span className="rel-wait xsmall">{x.tested_at ? 'Needs user test' : userTesting ? 'Needs engineer test' : 'Needs testing'}</span>
     if (x.flag_state?.prod === 'off') return <span className="rel-wait xsmall">Hidden</span>
     if (x.flag && x.flag_state?.prod !== 'on') return <span className="rel-wait xsmall">Check access</span>
     return <span className="rel-ready xsmall">Ready</span>
@@ -289,7 +314,7 @@ export default function TeamReleases({ team }: { team: Team }) {
     const requester = requestedLabel(x)
     const action = shown === 'ready' && v.can_tell ? announce(x) : testAction(x)
     return (
-      <article key={x.id} className="rel-change" data-pocket-ask>
+      <article key={x.id} className={`rel-change ${shown === 'next' && !testsDone(x) ? 'rel-untested' : ''}`} data-pocket-ask>
         <div className="rel-summary">
           <div className="rel-subject">
             <Link to={`/issue/${x.identifier}`}>{x.title}</Link>
@@ -299,6 +324,7 @@ export default function TeamReleases({ team }: { team: Team }) {
               <span className="rel-chip rel-owner" title="Owner">{p ? <><PersonAvatar person={p} size={16} />{personName(p)}</> : <span className="faint">No owner</span>}</span>
               {x.project_name && group !== 'project' && <span className="rel-chip"><Icon name="target" size={12} />{x.project_name}</span>}
               {x.epic_title && group !== 'epic' && <span className="rel-chip" title={x.epic_identifier}><Icon name="epic" size={12} />{x.epic_title}</span>}
+              {flagsOn && flagChip(x)}
             </div>
           </div>
           <div className="rel-status">{status(x)}</div>
@@ -321,11 +347,17 @@ export default function TeamReleases({ team }: { team: Team }) {
             </dd></div>
           </dl>
           <dl>
-            <div><dt>{userTesting ? 'Team test' : 'Testing'}</dt><dd>{testDetails(x)}
+            <div><dt>{userTesting ? 'Engineer tested' : 'Testing'}</dt><dd>{testDetails(x)}
               {!x.tested_at && !x.sub_total && v.can_test && userTesting && v.can_user_test && !x.user_tested_at &&
-                <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={() => tick(x, { tested: true }, `${x.identifier} marked as tested`)}><Icon name="check" size={12} />Mark team test done</button>}
+                <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={() => tick(x, { tested: true }, `${x.identifier} marked as tested`)}><Icon name="check" size={12} />Mark engineer tested</button>}
             </dd></div>
-            {userTesting && <div><dt>User test</dt><dd>{testDetails(x, true)}</dd></div>}
+            {userTesting && <div><dt>User tested</dt><dd>{testDetails(x, true)}</dd></div>}
+            {userTesting && !x.user_tested_at && !x.sub_total && (x.handed_over_at || (!x.tested_at && v.can_test)) && <div><dt>Handed over</dt><dd>
+              {x.handed_over_at ? <>{x.handed_from === 'epic' ? `With its epic ${x.epic_identifier || ''}` : personName(app.person(x.handed_over_by || null))} · {relDay(x.handed_over_at)}
+                {v.can_test && x.handed_from !== 'epic' && <button type="button" className="btn ghost sm rel-btn" disabled={busy === x.id} onClick={() => tick(x, { handed_over: false }, `${x.identifier} taken back from user testing`)}>Take back</button>}</>
+                : <button type="button" className="btn sm rel-btn" disabled={busy === x.id} title="Goes to the user testers’ To test list now, before the engineer’s test"
+                  onClick={() => tick(x, { handed_over: true }, `${x.identifier} handed over to the user testers`)}><Icon name="users" size={12} />Hand over to user testing</button>}
+            </dd></div>}
           </dl>
           <dl>
             <div><dt>Release</dt><dd>{releasedCell(x)}</dd></div>
@@ -386,7 +418,7 @@ export default function TeamReleases({ team }: { team: Team }) {
       ? 'Mark each change after you tell users about it. This records the announcement without sending a message.'
       : 'These changes have been tested and released. A team announcer can mark them as announced.',
     flag: 'These changes passed testing, but users can’t see them yet. Ask the team to turn them on before announcing them.',
-    test: `The team has tested these changes. User testers have ${v.settings.test_days || 7} ${v.settings.test_days === 1 ? 'day' : 'days'} to try each one.`,
+    test: `Engineer tested or handed over to the user testers. They have ${v.settings.test_days || 7} ${v.settings.test_days === 1 ? 'day' : 'days'} to try each one and get a reminder the day before the last day.`,
     next: v.next_untested
       ? `${v.next_untested} of ${lists.next.length} ${lists.next.length === 1 ? 'change' : 'changes'} still ${v.next_untested === 1 ? 'needs' : 'need'} testing before the next release.`
       : 'These changes are planned for the next release.',
@@ -395,7 +427,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   }
   const options = available.map(o => ({
     ...o, icon: <Icon name={o.icon} size={16} />, description: o.hint,
-    hint: o.value === 'history' || o.value === 'flags' ? undefined : String(lists[o.value].length),
+    hint: o.value === 'history' || o.value === 'flags' ? undefined : o.value === 'next' && v.next_untested ? `${lists.next.length} · ${v.next_untested} not tested` : String(lists[o.value].length),
   }))
   const reset = () => { setClient(0); setReq('all'); setOwner(0); setProject(0); setEpic(0); setTesting('all'); setWhen('all'); setQ('') }
   return (
@@ -403,9 +435,9 @@ export default function TeamReleases({ team }: { team: Team }) {
       <ReleaseNavigation options={options} current={shown} onChange={setView} />
       <div className="rel-page scroll-area" ref={page}><div className="rel-content">
         <header className="rel-heading">
-          <h2 className="rel-title">{current.label}{list && <span className="rel-count">{list.length}</span>}</h2>
+          <h2 className="rel-title">{current.label}{list && <span className="rel-count">{list.length}{shown === 'next' && v.next_untested ? ` · ${v.next_untested} not tested` : ''}</span>}</h2>
           <Select className="rel-view" value={shown} onChange={setView} options={options} label="Release view" width={288}
-            renderValue={option => <>{option?.icon}<span>{current.label}</span>{list && <span className="rel-count">{list.length}</span>}</>} />
+            renderValue={option => <>{option?.icon}<span>{current.label}</span>{list && <span className="rel-count">{list.length}{shown === 'next' && v.next_untested ? ` · ${v.next_untested} not tested` : ''}</span>}</>} />
           {list && (
             <div className="rel-tools">
               <label className="rel-find"><Icon name="search" size={15} />
@@ -420,12 +452,19 @@ export default function TeamReleases({ team }: { team: Team }) {
           {v.can_admin && <Link className="btn ghost icon-only" aria-label="Release settings" title="Release settings"
             to={`/team/${team.key}/settings/releases`}><Icon name="settings" size={17} /></Link>}
         </header>
-        {nextTesting.length > 0 && <div className="callout warn rel-testing"><Icon name="alert-triangle" size={16} /><span>
-          {nextTesting.length} {nextTesting.length === 1 ? 'change in the next release still needs' : 'changes in the next release still need'} user testing.
-          {shown !== 'test' && <> <button type="button" className="link-btn" onClick={() => setView('test')}>View user testing</button></>}
+        {(testingEpics.length > 0 || nextTesting.length > 0) && <div className="callout warn rel-testing" role="status"><Icon name="alert-triangle" size={16} /><span>
+          <strong>User testing running – check before pushing.</strong>{' '}
+          {testingEpics.length > 0 && <>{testingEpics.map((e, i) => <span key={e.id}>{i > 0 && ', '}<Link to={`/issue/${e.identifier}`}>{e.identifier} {e.title}</Link> ({e.waiting} waiting{e.next ? `, ${e.next} in the next push` : ''})</span>)}. </>}
+          {nextTesting.length > 0 && <>{nextTesting.length} {nextTesting.length === 1 ? 'change in the next release is' : 'changes in the next release are'} still in user testing. </>}
+          {shown !== 'test' && <button type="button" className="link-btn" onClick={() => setView('test')}>View user testing</button>}
         </span></div>}
         {shown !== 'history' && shown !== 'flags' && <>
           <p className="rel-guide">{guidance[shown]}</p>
+          {shown === 'test' && v.can_test && (v.epics || []).length > 0 && <div className="rel-handover">
+            <Select size="sm" className="inline" value={0} label="Hand over an epic" searchable onChange={(id: number) => { if (id) handOverEpic(id) }}
+              options={[{ value: 0, label: 'Hand over an epic to user testing…' }, ...(v.epics || []).filter(e => !testingEpics.some(t => t.id === e.id)).map(e => ({ value: e.id, label: `${e.identifier} ${e.title}` }))]} />
+            <span className="muted small">All its done issues go to the testers’ list now, tested by an engineer or not.</span>
+          </div>}
           {shown === 'next' && pending?.error && <div className="callout danger">{pending.error}</div>}
           {filtersOpen && <div className="rel-filters">
             <Select size="sm" className="inline" value={project} onChange={setProject} label="Project" searchable
@@ -440,7 +479,7 @@ export default function TeamReleases({ team }: { team: Team }) {
               options={[{ value: 0, label: 'Owner: all' }, ...people.map(pp => ({ value: pp.id, label: personName(pp) }))]} />
             <Select size="sm" className="inline" value={testing} onChange={setTesting} label="Testing"
               options={userTesting
-                ? [{ value: 'all', label: 'Testing: all' }, { value: 'none', label: 'Not tested yet' }, { value: 'team', label: 'Team tested, waiting for users' }, { value: 'user', label: 'Tested by users' }]
+                ? [{ value: 'all', label: 'Testing: all' }, { value: 'none', label: 'Not tested yet' }, { value: 'team', label: 'Engineer tested or handed over, waiting for users' }, { value: 'user', label: 'Tested by users' }]
                 : [{ value: 'all', label: 'Testing: all' }, { value: 'none', label: 'Not tested' }, { value: 'team', label: 'Tested' }]} />
             <Select size="sm" className="inline" value={when} onChange={setWhen} label="Date"
               options={[{ value: 'all', label: 'Any date' }, ...(lastTold ? [{ value: 'told' as When, label: `Since last announcement on ${relDay(lastTold)}` }] : []), { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }]} />

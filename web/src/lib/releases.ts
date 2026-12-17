@@ -21,6 +21,10 @@ export interface ShipRow {
   epic_id?: number | null; epic_identifier?: string; epic_title?: string
   /** User tested (teams with user testers): the second tick, after the engineer's */
   user_tested_at?: string | null; user_tested_by?: number | null; user_tested_from?: string; sub_user_tested?: number
+  /** Handed over to the user testers (itself, or with its epic: handed_from 'epic') */
+  handed_over_at?: string | null; handed_over_by?: number | null; handed_from?: string
+  /** 'checks': Engineer tested was ticked by its pull requests' passing checks */
+  tested_ci?: string
   /** its feature flag: set by hand, found in its pull requests, or its issue's / epic's */
   flag_mode?: '' | 'set' | 'none'; flag?: string; flag_from?: '' | 'set' | 'none' | 'pr' | 'sub-issues' | 'issue' | 'epic'
   flag_state?: FlagState | null; flag_found?: string
@@ -62,8 +66,11 @@ export interface TeamClient { id: number; name: string; issues: number }
 
 export interface ReleaseSettings {
   enabled: boolean; repo: string; slack_channel_id: number | null; announcers: number[]; since: string; branch: string; skip_labels: number[]
-  testers?: number[]; test_days?: number; flag_envs?: FlagEnv[]
+  testers?: number[]; test_days?: number; flag_envs?: FlagEnv[]; auto_tested?: boolean; test_email?: boolean
 }
+
+/** An epic in user testing: its issues waiting for a user test (and how many of them are in the next push). */
+export interface TestingEpic { id: number; identifier: string; title: string; waiting: number; next: number }
 
 export interface ReleasesView {
   settings: ReleaseSettings; can_tell: boolean; can_test: boolean; can_admin: boolean; slack_channel: string
@@ -72,7 +79,7 @@ export interface ReleasesView {
   can_user_test?: boolean
   flag_off?: ShipRow[]; to_test?: ShipRow[]; tests?: Record<string, TestInfo>
   next_untested?: number; next_in_user_test?: number
-  epics?: EpicRef[]; flags?: FlagsView | null
+  epics?: EpicRef[]; flags?: FlagsView | null; testing_epics?: TestingEpic[]
 }
 
 export interface IssueRelease {
@@ -81,7 +88,7 @@ export interface IssueRelease {
 }
 
 export const getIssueRelease = (ref: string | number) => api.get<IssueRelease>(`${V1}/issues/${ref}/release`)
-export const putIssueRelease = (ref: string | number, body: { tested?: boolean; told?: boolean; requested?: Requested; client_id?: number; requested_user?: string; no_release?: boolean; user_tested?: boolean; flag_mode?: '' | 'set' | 'none'; flag?: string }) =>
+export const putIssueRelease = (ref: string | number, body: { tested?: boolean; told?: boolean; requested?: Requested; client_id?: number; requested_user?: string; no_release?: boolean; user_tested?: boolean; flag_mode?: '' | 'set' | 'none'; flag?: string; handed_over?: boolean }) =>
   api.put<IssueRelease>(`${V1}/issues/${ref}/release`, body)
 export const addClient = (team: string, name: string) => api.post<TeamClient>(`${V1}/teams/${team}/clients`, { name })
 
