@@ -23,6 +23,18 @@ type View = ListView | 'history' | 'flags'
 
 const firstName = (p: Parameters<typeof personName>[0]) => personName(p).split(' ')[0]
 
+// Deadlines are calendar dates. Keep the same date in every time zone.
+const dueDate = (t: TestInfo) => relDay(`${t.due_by}T00:00:00`)
+
+function TestDeadline({ test }: { test: TestInfo }) {
+  const late = test.day - test.days
+  const label = test.late ? `${late} ${late === 1 ? 'day' : 'days'} overdue`
+    : test.soon ? (test.day === test.days ? 'Due today' : 'Due tomorrow') : `Due ${dueDate(test)}`
+  return <span className={`rel-deadline ${test.late ? 'late' : test.soon ? 'soon' : ''}`} title={`Due ${dueDate(test)}`}>
+    <Icon name={test.late ? 'clock' : 'calendar'} size={15} />{label}
+  </span>
+}
+
 function ReleaseNavigation({ options, current, onChange }: {
   options: Option<View>[]; current: View; onChange: (view: View) => void
 }) {
@@ -201,12 +213,17 @@ export default function TeamReleases({ team }: { team: Team }) {
     if (!user) return 'Needs testing'
     if (!x.tested_at) return 'After the team test'
     const t = tests[x.id]
-    return t ? `${t.late ? 'Overdue since' : 'Due'} ${relDay(t.due_by)} · Day ${t.day} of ${t.days}` : 'Pending'
+    if (!t) return 'Pending'
+    return <span className={`rel-test-date ${t.late ? 'late' : ''}`}>
+      <Icon name="calendar" size={15} />
+      {t.late ? `Was due ${dueDate(t)}` : `Due ${dueDate(t)} · Day ${t.day} of ${t.days}`}
+    </span>
   }
   const flagCell = (x: ShipRow) => {
     const can = v.can_test
     const open = (e: React.MouseEvent<HTMLButtonElement>) => { e.stopPropagation(); if (can) setFlagEdit({ row: x, at: rectOf(e.currentTarget) }) }
     if (!x.flag) return <button type="button" className={`rel-val ${x.flag_from === 'none' ? '' : 'is-empty'}`} disabled={!can} onClick={open} title={x.flag_from === 'none' ? 'Set by hand: it sits behind no flag' : 'No flag found for it'}>
+      {can && x.flag_from !== 'none' && <Icon name="plus" size={14} />}
       <span className="ellipsis">{x.flag_from === 'none' ? 'No flag' : can ? 'Add flag' : 'None found'}</span></button>
     const st = x.flag_state
     const envs = st ? Object.entries(st.envs).map(([e, val]) => `${e}: ${val}`).join(' · ') : ''
@@ -248,9 +265,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   const status = (x: ShipRow) => {
     const t = tests[x.id]
     if (shown === 'told') return <span className="rel-ok"><Icon name="check-circle" size={15} />Announced {relDay(x.told_at)}</span>
-    if (shown === 'test' && t) return <span className={t.late ? 'danger-text' : t.soon ? 'rel-wait' : ''}>
-      {t.late ? 'Overdue' : 'Due'} {relDay(t.due_by)} · Day {t.day} of {t.days}
-    </span>
+    if (shown === 'test' && t) return <TestDeadline test={t} />
     if (shown === 'next' || shown === 'waiting') return <>
       {testState(x)}
       {shown === 'waiting' && !x.release_id && <span>{x.sub_total && x.sub_released ? `${x.sub_released} of ${x.sub_total} parts released` : 'No release found'}</span>}
@@ -271,6 +286,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   const rowOf = (x: ShipRow) => {
     const p = app.person(x.assignee_id)
     const expanded = details === x.id
+    const requester = requestedLabel(x)
     const action = shown === 'ready' && v.can_tell ? announce(x) : testAction(x)
     return (
       <article key={x.id} className="rel-change" data-pocket-ask>
@@ -292,26 +308,35 @@ export default function TeamReleases({ team }: { team: Team }) {
             <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={17} />
           </button>
         </div>
-        {expanded && <dl className="rel-details">
-          <div><dt>Owner</dt><dd>{p && <PersonAvatar person={p} size={19} />}{personName(p)}</dd></div>
-          <div><dt>Requested by</dt><dd>
-            <button type="button" className="rel-val" disabled={!v.can_test} onClick={e => setEdit({ row: x, at: rectOf(e.currentTarget) })}>
-              {requestedLabel(x) || (v.can_test ? 'Add requester' : 'Unknown')}{v.can_test && <Icon name="edit" size={12} />}
-            </button>
-          </dd></div>
-          <div><dt>{userTesting ? 'Team test' : 'Testing'}</dt><dd>{testDetails(x)}
-            {!x.tested_at && !x.sub_total && v.can_test && userTesting && v.can_user_test && !x.user_tested_at &&
-              <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={() => tick(x, { tested: true }, `${x.identifier} marked as tested`)}><Icon name="check" size={12} />Mark team test done</button>}
-          </dd></div>
-          {userTesting && <div><dt>User test</dt><dd>{testDetails(x, true)}</dd></div>}
-          <div><dt>Release</dt><dd>{releasedCell(x)}</dd></div>
-          {flagsOn && <div><dt>Feature flag</dt><dd>{flagCell(x)}</dd>
-            {x.flag_state && Object.entries(x.flag_state.envs).map(([name, value]) => <dd key={name}>{name} · {flagWord(value)}</dd>)}
-          </div>}
-          {x.told_at && <div><dt>Announced</dt><dd>{x.told_by ? personName(app.person(x.told_by)) : 'Before tracking began'} · {relDay(x.told_at)}</dd></div>}
+        {expanded && <div className="rel-details">
+          <dl>
+            <div><dt>Owner</dt><dd>{p && <PersonAvatar person={p} size={20} />}{personName(p)}</dd></div>
+            <div><dt>Requested by</dt><dd>
+              <button type="button" className={`rel-val ${requester ? '' : 'is-empty'}`} disabled={!v.can_test}
+                onClick={e => setEdit({ row: x, at: rectOf(e.currentTarget) })}>
+                {v.can_test && !requester && <Icon name="plus" size={14} />}
+                {requester || (v.can_test ? 'Add requester' : 'Unknown')}
+                {v.can_test && requester && <Icon name="edit" size={13} />}
+              </button>
+            </dd></div>
+          </dl>
+          <dl>
+            <div><dt>{userTesting ? 'Team test' : 'Testing'}</dt><dd>{testDetails(x)}
+              {!x.tested_at && !x.sub_total && v.can_test && userTesting && v.can_user_test && !x.user_tested_at &&
+                <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={() => tick(x, { tested: true }, `${x.identifier} marked as tested`)}><Icon name="check" size={12} />Mark team test done</button>}
+            </dd></div>
+            {userTesting && <div><dt>User test</dt><dd>{testDetails(x, true)}</dd></div>}
+          </dl>
+          <dl>
+            <div><dt>Release</dt><dd>{releasedCell(x)}</dd></div>
+            {flagsOn && <div><dt>Feature flag</dt><dd>{flagCell(x)}</dd>
+              {x.flag_state && Object.entries(x.flag_state.envs).map(([name, value]) => <dd key={name}>{name} · <span className={`rel-flag-st ${value}`}>{flagWord(value)}</span></dd>)}
+            </div>}
+          </dl>
+          {x.told_at && <dl className="rel-shared"><div><dt>Announced</dt><dd>{x.told_by ? personName(app.person(x.told_by)) : 'Before tracking began'} · {relDay(x.told_at)}</dd></div></dl>}
           {!x.told_at && testsDone(x) && x.release_id && shown !== 'ready' && v.can_tell &&
-            <div><dt>Already shared with users?</dt><dd>{announce(x)}</dd></div>}
-        </dl>}
+            <dl className="rel-shared"><div><dt>Already shared with users?</dt><dd>{announce(x)}</dd></div></dl>}
+        </div>}
       </article>
     )
   }
