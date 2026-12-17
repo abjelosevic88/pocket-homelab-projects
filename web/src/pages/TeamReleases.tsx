@@ -16,6 +16,7 @@ import '../styles/releases.css'
 type When = 'all' | 'told' | '7' | '30'
 type ListView = 'ready' | 'flag' | 'test' | 'next' | 'waiting' | 'told'
 type Group = 'none' | 'project' | 'epic'
+type Testing = 'all' | 'none' | 'team' | 'user'
 type View = ListView | 'history' | 'flags'
 
 const firstName = (p: Parameters<typeof personName>[0]) => personName(p).split(' ')[0]
@@ -34,6 +35,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   const [project, setProject] = useState<number>(0)
   const [epic, setEpic] = useState<number>(0)
   const [when, setWhen] = useState<When>('all')
+  const [testing, setTesting] = useState<Testing>('all')
   const [group, setGroup] = useState<Group>(() => (localStorage.getItem('rel-group') as Group) || 'none')
   const [busy, setBusy] = useState(0)
   const [edit, setEdit] = useState<{ row: ShipRow; at: Anchor } | null>(null)
@@ -71,15 +73,18 @@ export default function TeamReleases({ team }: { team: Team }) {
     if (owner && x.assignee_id !== owner) return false
     if (project && (project === -1 ? x.project_id : x.project_id !== project)) return false
     if (epic && (epic === -1 ? x.epic_id : x.epic_id !== epic)) return false
+    if (testing === 'none' && x.tested_at) return false
+    if (testing === 'team' && (!x.tested_at || x.user_tested_at)) return false
+    if (testing === 'user' && !x.user_tested_at) return false
     if (when !== 'all') {
       const at = x.released_at || x.completed_at || ''
       const since = when === 'told' ? lastTold : new Date(Date.now() - +when * 86400000).toISOString()
       if (since && at < since) return false
     }
     const s = q.trim().toLowerCase()
-    if (s && ![x.identifier, x.title, x.client_name, x.requested_user, x.assignee_id ? personName(app.person(x.assignee_id)) : '', x.project_name, x.version, x.epic_title, x.epic_identifier, x.flag].some(f => f?.toLowerCase().includes(s))) return false
+    if (s && ![x.identifier, x.title, x.client_name, x.requested_user, x.assignee_id ? personName(app.person(x.assignee_id)) : '', x.user_tested_by ? personName(app.person(x.user_tested_by)) : '', x.project_name, x.version, x.epic_title, x.epic_identifier, x.flag].some(f => f?.toLowerCase().includes(s))) return false
     return true
-  }, [client, req, owner, project, epic, when, lastTold, q, app])
+  }, [client, req, owner, project, epic, testing, when, lastTold, q, app])
 
   if (err) return <div className="rel-page"><div className="callout danger" role="alert"><Icon name="alert" size={15} /><span>{/404|not found/i.test(err) ? 'This workspace has no Releases yet: it needs Pocket Projects 0.65 or newer.' : err}</span><button type="button" className="btn sm" onClick={load}>Retry</button></div></div>
   if (!v) return <Loading />
@@ -92,7 +97,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   const last = v.releases[0]
   const all = [...v.ready, ...(v.next || []), ...v.waiting, ...v.told, ...(v.flag_off || []), ...(v.to_test || [])]
   const byId = new Map(all.map(x => [x.id, x]))
-  const filterCount = [client, req !== 'all', owner, project, epic, when !== 'all'].filter(Boolean).length
+  const filterCount = [client, req !== 'all', owner, project, epic, testing !== 'all', when !== 'all'].filter(Boolean).length
   const filtered = filterCount > 0 || !!q.trim()
   const testsDone = (x: ShipRow) => !!x.tested_at && (!userTesting || !!x.user_tested_at)
   const soon = (v.to_test || []).filter(x => tests[x.id]?.soon || tests[x.id]?.late).length
@@ -127,15 +132,30 @@ export default function TeamReleases({ team }: { team: Team }) {
     catch (e) { toast(errMsg(e), 'err') } finally { setBusy(0) }
   }
 
+  // A user tester (Team settings → Releases) records their own test on any
+  // change; everyone else who can test records the team's test.
   const testAction = (x: ShipRow) => {
     if (x.sub_total) return null
-    const user = !!x.tested_at
-    if (user ? !tests[x.id] || !v.can_user_test : !v.can_test) return null
+    const user = userTesting && v.can_user_test && !x.user_tested_at
+    if (!user && (x.tested_at || !v.can_test)) return null
     const label = user ? 'Mark user test done' : userTesting ? 'Mark team test done' : 'Mark as tested'
     return <button type="button" className="btn" disabled={busy === x.id} aria-label={`${label} for ${x.identifier}`}
-      onClick={() => tick(x, user ? { user_tested: true } : { tested: true }, `${x.identifier} marked as tested${user ? ' by users' : ''}`)}>
+      title={user ? 'Records that you tried it as a user tester' : undefined}
+      onClick={() => tick(x, user ? { user_tested: true } : { tested: true }, user ? `${x.identifier}: your user test is recorded` : `${x.identifier} marked as tested`)}>
       {busy === x.id ? <Spinner size={13} /> : <Icon name="check" size={14} />}{label}
     </button>
+  }
+  /** Who tested it so far: the team's test and, with user testers, theirs. */
+  const testState = (x: ShipRow) => {
+    const who = (id?: number | null, from?: string) => from ? 'all parts' : id ? firstName(app.person(id)) : ''
+    const team = x.tested_at
+      ? <span className="rel-ok" title={`Team test · ${relDay(x.tested_at)}`}><Icon name="check" size={13} />{userTesting ? 'Team' : 'Tested'}{who(x.tested_by, x.tested_from) && ` · ${who(x.tested_by, x.tested_from)}`}</span>
+      : <span className="rel-wait">{x.sub_total ? `${x.sub_tested} of ${x.sub_total} parts tested` : userTesting ? 'Needs team test' : 'Needs testing'}</span>
+    if (!userTesting) return team
+    const user = x.user_tested_at
+      ? <span className="rel-ok rel-user-ok" title={`User test · ${relDay(x.user_tested_at)}`}><Icon name="users" size={13} />{who(x.user_tested_by, x.user_tested_from) || 'Users'} tested</span>
+      : <span className="rel-wait">{x.sub_total && x.sub_user_tested ? `${x.sub_user_tested} of ${x.sub_total} user-tested` : 'Not tested by users'}</span>
+    return <>{team}{user}</>
   }
   const testDetails = (x: ShipRow, user = false) => {
     const at = user ? x.user_tested_at : x.tested_at
@@ -198,9 +218,8 @@ export default function TeamReleases({ team }: { team: Team }) {
       {t.late ? 'Overdue' : 'Due'} {relDay(t.due_by)} · Day {t.day} of {t.days}
     </span>
     if (shown === 'next' || shown === 'waiting') return <>
-      {!testsDone(x) && <span className="rel-wait">{x.tested_at ? 'Needs a user test' : 'Needs testing'}</span>}
+      {testState(x)}
       {shown === 'waiting' && !x.release_id && <span>{x.sub_total && x.sub_released ? `${x.sub_released} of ${x.sub_total} parts released` : 'No release found'}</span>}
-      {shown === 'next' && testsDone(x) && <span className="rel-ok"><Icon name="check" size={14} />Testing complete</span>}
       {x.next && x.more_since && <span className="muted">Update to {x.more_since}</span>}
     </>
     if (x.flag_state?.prod === 'off') return <span>Hidden from users</span>
@@ -227,6 +246,7 @@ export default function TeamReleases({ team }: { team: Team }) {
             <div className="rel-where">
               <span>{x.identifier}</span>
               {x.next && x.state_type !== 'completed' && <span className="rel-state">{x.state_name || 'In progress'}</span>}
+              <span className="rel-chip rel-owner" title="Owner">{p ? <><PersonAvatar person={p} size={16} />{personName(p)}</> : <span className="faint">No owner</span>}</span>
               {x.project_name && group !== 'project' && <span className="rel-chip"><Icon name="target" size={12} />{x.project_name}</span>}
               {x.epic_title && group !== 'epic' && <span className="rel-chip" title={x.epic_identifier}><Icon name="epic" size={12} />{x.epic_title}</span>}
             </div>
@@ -245,7 +265,10 @@ export default function TeamReleases({ team }: { team: Team }) {
               {requestedLabel(x) || (v.can_test ? 'Add requester' : 'Unknown')}{v.can_test && <Icon name="edit" size={12} />}
             </button>
           </dd></div>
-          <div><dt>{userTesting ? 'Team test' : 'Testing'}</dt><dd>{testDetails(x)}</dd></div>
+          <div><dt>{userTesting ? 'Team test' : 'Testing'}</dt><dd>{testDetails(x)}
+            {!x.tested_at && !x.sub_total && v.can_test && userTesting && v.can_user_test && !x.user_tested_at &&
+              <button type="button" className="btn sm rel-btn" disabled={busy === x.id} onClick={() => tick(x, { tested: true }, `${x.identifier} marked as tested`)}><Icon name="check" size={12} />Mark team test done</button>}
+          </dd></div>
           {userTesting && <div><dt>User test</dt><dd>{testDetails(x, true)}</dd></div>}
           <div><dt>Release</dt><dd>{releasedCell(x)}</dd></div>
           {flagsOn && <div><dt>Feature flag</dt><dd>{flagCell(x)}</dd>
@@ -315,7 +338,7 @@ export default function TeamReleases({ team }: { team: Team }) {
     ...o, icon: <Icon name={o.icon} size={16} />, description: o.hint,
     hint: o.value === 'history' || o.value === 'flags' ? undefined : String(lists[o.value].length),
   }))
-  const reset = () => { setClient(0); setReq('all'); setOwner(0); setProject(0); setEpic(0); setWhen('all'); setQ('') }
+  const reset = () => { setClient(0); setReq('all'); setOwner(0); setProject(0); setEpic(0); setTesting('all'); setWhen('all'); setQ('') }
   return (
     <div className="rel-page scroll-area" ref={page}>
       <div className="rel-content">
@@ -355,6 +378,10 @@ export default function TeamReleases({ team }: { team: Team }) {
               options={[{ value: 'all', label: 'Requested by: all' }, { value: 'client', label: 'Clients' }, { value: 'internal', label: 'Internal' }, { value: 'none', label: 'Not set' }]} />
             <Select size="sm" className="inline" value={owner} onChange={setOwner} label="Owner" searchable
               options={[{ value: 0, label: 'Owner: all' }, ...people.map(pp => ({ value: pp.id, label: personName(pp) }))]} />
+            <Select size="sm" className="inline" value={testing} onChange={setTesting} label="Testing"
+              options={userTesting
+                ? [{ value: 'all', label: 'Testing: all' }, { value: 'none', label: 'Not tested yet' }, { value: 'team', label: 'Team tested, waiting for users' }, { value: 'user', label: 'Tested by users' }]
+                : [{ value: 'all', label: 'Testing: all' }, { value: 'none', label: 'Not tested' }, { value: 'team', label: 'Tested' }]} />
             <Select size="sm" className="inline" value={when} onChange={setWhen} label="Date"
               options={[{ value: 'all', label: 'Any date' }, ...(lastTold ? [{ value: 'told' as When, label: `Since last announcement on ${relDay(lastTold)}` }] : []), { value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }]} />
             <Select size="sm" className="inline" value={group} onChange={setGroup} label="Group"

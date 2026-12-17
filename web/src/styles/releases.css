@@ -202,3 +202,7 @@
   .rel-filters .select-trigger.inline { flex: 1 1 130px; max-width: 100%; }
   .rel-sub-toggle { flex-wrap: wrap; }
 }
+.rel-owner { color: var(--text-2); }
+.rel-owner .faint { color: var(--faint); }
+.rel-user-ok { font-weight: 600; }
+.rel-details dd .rel-btn { margin-left: 8px; }
