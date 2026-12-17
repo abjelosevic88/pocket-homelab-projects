@@ -38,7 +38,8 @@ function historyIcon(f: string): string {
   if (f === 'snoozed') return 'clock'
   if (f === 'team') return 'move'
   if (f === 'released') return 'package'
-  if (f === 'tested' || f === 'users_told') return 'check-circle'
+  if (f === 'tested' || f === 'users_told' || f === 'user_tested') return 'check-circle'
+  if (f === 'feature_flag') return 'flag'
   if (f === 'requested_by') return 'users'
   return 'edit'
 }
@@ -89,6 +90,8 @@ export function historySentence(h: History, isMe: (id: number | null) => boolean
     case 'released': return <>shipped it to production in <B>{to}</B></>
     case 'tested': return h.to_value === '1' ? <>marked it as tested</> : <>took back Tested</>
     case 'users_told': return h.to_value === '1' ? <>marked that users were told</> : <>took back Users told</>
+    case 'user_tested': return h.to_value === '1' ? <>marked it as tested by users</> : <>took back User tested</>
+    case 'feature_flag': return h.to_value === 'set' ? <>set its feature flag to <B>{h.to_label}</B></> : h.to_value === 'none' ? <>said it sits behind no feature flag</> : <>let its feature flag be found by itself</>
     case 'requested_by': return to ? <>set Requested by to <B>{to}</B></> : <>cleared Requested by</>
     case 'deleted': return <>moved the issue to the trash</>
     case 'restored': return <>restored the issue</>

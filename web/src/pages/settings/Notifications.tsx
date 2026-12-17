@@ -22,6 +22,7 @@ export const PUSH_LABEL: Record<string, { title: string; help: string }> = {
   project_update: { title: 'Project updates', help: 'A status update is posted on a project you are in.' },
   update_due: { title: 'Your project needs an update', help: 'You lead a project and its weekly update is due.' },
   added: { title: 'Added to a team or project', help: 'Someone adds you.' },
+  to_test: { title: 'Issues to test', help: 'You test with users: what waits for your test, once a day at the time below, and a reminder the day before its testing days run out.' },
 }
 
 export function NotificationsTab() {

@@ -11,7 +11,7 @@ import (
 const DefaultTitle = "Pocket Projects"
 
 // PushKinds are the notification kinds a person may also get pushed.
-var PushKinds = []string{"assigned", "mentioned", "comment", "status", "due", "project_update", "update_due", "added"}
+var PushKinds = []string{"assigned", "mentioned", "comment", "status", "due", "project_update", "update_due", "added", "to_test"}
 
 // Settings are the box settings plus one person's preferences.
 type Settings struct {
@@ -41,7 +41,7 @@ type Settings struct {
 func defaults() Settings {
 	push := map[string]bool{}
 	for _, k := range PushKinds {
-		push[k] = k == "assigned" || k == "mentioned" || k == "due" || k == "update_due"
+		push[k] = k == "assigned" || k == "mentioned" || k == "due" || k == "update_due" || k == "to_test"
 	}
 	return Settings{
 		Title: DefaultTitle, WeekStart: 1, Density: "comfortable", HomeView: "my-issues", ChatKey: "mod+i",

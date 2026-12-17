@@ -23,6 +23,7 @@ func (s *Server) jobs(ctx context.Context) {
 	for {
 		now := time.Now()
 		if now.Sub(lastCycles) >= 10*time.Minute {
+			s.testReminderJob(ctx, now)
 			s.cycleJob(ctx)
 			lastCycles = now
 		}
