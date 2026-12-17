@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"sort"
@@ -32,13 +33,19 @@ func init() {
 
 // testInfo: how long an issue has waited for its user test.
 type testInfo struct {
-	Since string `json:"since"`  // when the engineer tested it or it was handed over, whichever came first
+	Since string `json:"since"`  // when the engineer tested it (handed over, not tested yet: the hand-over)
 	Day   int    `json:"day"`    // day 1 = the day it was tested
 	Days  int    `json:"days"`   // the team's testing days
 	DueBy string `json:"due_by"` // the last day to test it (YYYY-MM-DD)
 	Soon  bool   `json:"soon"`   // the last day or the one before
 	Late  bool   `json:"late"`   // the days ran out
+	// NotStarted: handed over to the testers before the engineer's test. The
+	// testers can test it already, but its days only start at the engineer's test.
+	NotStarted bool `json:"not_started,omitempty"`
 }
+
+// due: its days are counting and it is the last day or the one before, or later.
+func (t *testInfo) due() bool { return t != nil && !t.NotStarted && t.Day >= t.Days-1 }
 
 // testNow is the clock for testing days (tests set it).
 var testNow = time.Now
@@ -50,10 +57,10 @@ func (s *Server) testInfo(st releaseSettings, x *shipRow) *testInfo {
 	if x == nil || !st.userTesting() || (x.TestedAt == nil && x.HandedOverAt == nil) || x.UserTestedAt != nil || x.ToldAt != nil || x.isEpic || (x.NoRelease && x.ReleaseID == nil) {
 		return nil
 	}
-	since := x.TestedAt
-	if since == nil || (x.HandedOverAt != nil && *x.HandedOverAt < *since) {
-		since = x.HandedOverAt
+	if x.TestedAt == nil { // handed over, the engineer hasn't tested it: no days counted yet
+		return &testInfo{Since: *x.HandedOverAt, Days: st.TestDays, NotStarted: true}
 	}
+	since := x.TestedAt
 	at, err := time.Parse(time.RFC3339Nano, *since)
 	if err != nil {
 		return nil
@@ -70,6 +77,14 @@ func (s *Server) testInfo(st releaseSettings, x *shipRow) *testInfo {
 	days := st.TestDays
 	return &testInfo{Since: *since, Day: day, Days: days, DueBy: day0.AddDate(0, 0, days-1).Format("2006-01-02"),
 		Soon: day >= days-1 && day <= days, Late: day > days}
+}
+
+// words: "day 3 of 7, test by 2026-12-20", or that the days wait for the engineer's test.
+func (t *testInfo) words() string {
+	if t.NotStarted {
+		return fmt.Sprintf("handed over early: its %d days start when an engineer marks it tested", t.Days)
+	}
+	return fmt.Sprintf("day %d of %d, test by %s", t.Day, t.Days, t.DueBy)
 }
 
 // testReminderJob reminds the user testers: once per issue the day before its
@@ -117,7 +132,7 @@ func (s *Server) remindTesters(ctx context.Context, t *store.Team, now time.Time
 	// the day before the days run out (or later, when it was missed): once per issue
 	for _, x := range waiting {
 		ti := s.testInfo(st, x)
-		if x.reminded || ti.Day < ti.Days-1 {
+		if x.reminded || !ti.due() {
 			continue
 		}
 		res, err := s.store.DB.ExecContext(ctx, `UPDATE issue_ship SET test_reminded_at = ? WHERE issue_id = ? AND test_reminded_at IS NULL`, store.Now(), x.ID)
@@ -161,7 +176,7 @@ func (s *Server) remindTesters(ctx context.Context, t *store.Team, now time.Time
 		}
 		soon := 0
 		for _, x := range waiting {
-			if ti := s.testInfo(st, x); ti.Day >= ti.Days-1 {
+			if s.testInfo(st, x).due() {
 				soon++
 			}
 		}
@@ -178,8 +193,7 @@ func (s *Server) remindTesters(ctx context.Context, t *store.Team, now time.Time
 				lines = append(lines, fmt.Sprintf("…and %d more", len(waiting)-8))
 				break
 			}
-			ti := s.testInfo(st, x)
-			lines = append(lines, fmt.Sprintf("%s %s (day %d of %d)", x.Identifier, x.Title, ti.Day, ti.Days))
+			lines = append(lines, fmt.Sprintf("%s %s (%s)", x.Identifier, x.Title, s.testInfo(st, x).words()))
 		}
 		team := t.ID
 		s.notifyPerson(ctx, store.Notification{UserID: uid, Kind: "to_test", TeamID: &team, ActorApp: "system",
@@ -206,11 +220,11 @@ func (s *Server) testDigestMail(st releaseSettings, t *store.Team, waiting []*sh
 	var soon, rest []string
 	for _, x := range waiting {
 		ti := s.testInfo(st, x)
-		line := fmt.Sprintf("- %s %s\n  Day %d of %d, test by %s · %s/issue/%s", x.Identifier, x.Title, ti.Day, ti.Days, ti.DueBy, base, x.Identifier)
+		line := fmt.Sprintf("- %s %s\n  %s · %s/issue/%s", x.Identifier, x.Title, ti.words(), base, x.Identifier)
 		if x.EpicIdent != "" {
 			line += "\n  Epic: " + x.EpicIdent + " " + x.EpicTitle
 		}
-		if ti.Day >= ti.Days-1 {
+		if ti.due() {
 			soon = append(soon, line)
 		} else {
 			rest = append(rest, line)
@@ -269,10 +283,20 @@ func epicsInUserTest(toTest []*shipRow) []testingEpic {
 	return out
 }
 
-// teamEpicList: the team's epics, for the Releases filters.
+// teamEpicList: the team's epics, for the Releases filters and the hand-over
+// dialog: how many of their issues are done and not user tested yet (those go
+// to the testers at a hand-over), how many are still open, and whether the
+// epic is handed over already.
 func (s *Server) teamEpicList(ctx context.Context, teamID int64) []map[string]any {
 	out := []map[string]any{}
-	rows, err := s.store.DB.QueryContext(ctx, `SELECT i.id, t.key || '-' || i.number, i.title FROM issues i JOIN teams t ON t.id = i.team_id
+	rows, err := s.store.DB.QueryContext(ctx, `SELECT i.id, t.key || '-' || i.number, i.title,
+		(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id LEFT JOIN issue_ship csh ON csh.issue_id = c.id
+			WHERE c.epic_id = i.id AND c.deleted_at IS NULL AND c.is_epic = 0 AND cs.type = 'completed'
+			AND csh.user_tested_at IS NULL AND csh.told_at IS NULL AND COALESCE(csh.no_release, 0) = 0),
+		(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id
+			WHERE c.epic_id = i.id AND c.deleted_at IS NULL AND c.is_epic = 0 AND cs.type NOT IN ('completed', 'canceled')),
+		(SELECT sh.handed_over_at FROM issue_ship sh WHERE sh.issue_id = i.id)
+		FROM issues i JOIN teams t ON t.id = i.team_id
 		WHERE i.team_id = ? AND i.is_epic = 1 AND i.deleted_at IS NULL ORDER BY i.number DESC`, teamID)
 	if err != nil {
 		return out
@@ -281,8 +305,14 @@ func (s *Server) teamEpicList(ctx context.Context, teamID int64) []map[string]an
 	for rows.Next() {
 		var id int64
 		var ident, title string
-		if rows.Scan(&id, &ident, &title) == nil {
-			out = append(out, map[string]any{"id": id, "identifier": ident, "title": title})
+		var done, open int
+		var handed sql.NullString
+		if rows.Scan(&id, &ident, &title, &done, &open, &handed) == nil {
+			m := map[string]any{"id": id, "identifier": ident, "title": title, "done": done, "open": open}
+			if handed.Valid {
+				m["handed_over_at"] = handed.String
+			}
+			out = append(out, m)
 		}
 	}
 	return out

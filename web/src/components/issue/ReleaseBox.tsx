@@ -98,6 +98,7 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
           onChange={e => put({ user_tested: e.target.checked }, e.target.checked ? 'Marked as tested by users' : undefined)} />
         <span className="lbl">User tested</span>
         <span className="rel-note">{userTested ? <>{x.user_tested_from ? 'all sub-issues' : personName(userTester)} · {relDay(x.user_tested_at)}</>
+          : t?.not_started ? <span className="rel-day" title={`Handed over early: the ${t.days} test days start when an engineer marks it tested`}>Days start at engineer test</span>
           : t ? <span className={`rel-day ${t.late ? 'late' : t.soon ? 'soon' : ''}`} title={`Users test it by ${relDay(t.due_by)}`}>{t.late ? `Late since ${relDay(t.due_by)}` : `Day ${t.day} of ${t.days}`}</span>
           : x.sub_total ? `${x.sub_user_tested || 0} of ${x.sub_total} sub-issues` : tested || handed ? 'Not yet' : 'After the engineer’s test or a hand-over'}</span>
       </label>}

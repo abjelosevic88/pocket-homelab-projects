@@ -102,11 +102,28 @@ func TestReleaseHandoverAndAutoTest(t *testing.T) {
 	if len(v.TestingEpics) != 1 || v.TestingEpics[0].Identifier != epic.Identifier || v.TestingEpics[0].Waiting != 1 {
 		t.Fatalf("epics in user testing: %+v", v.TestingEpics)
 	}
+	var withEpics struct {
+		Epics []struct {
+			Identifier   string `json:"identifier"`
+			Done, Open   int
+			HandedOverAt *string `json:"handed_over_at"`
+		} `json:"epics"`
+	}
+	alex.do("GET", "/api/v1/teams/WEB/releases", nil, 200, &withEpics)
+	if len(withEpics.Epics) != 1 || withEpics.Epics[0].Done != 1 || withEpics.Epics[0].HandedOverAt == nil {
+		t.Fatalf("epic counts for the hand-over dialog: %+v", withEpics.Epics)
+	}
 	// an issue on its own
 	alex.do("PUT", "/api/v1/issues/"+alone.Identifier+"/release", map[string]any{"handed_over": true}, 200, nil)
-	if v := get(); len(v.ToTest) != 2 || v.Tests[itoa(alone.ID)] == nil || v.Tests[itoa(alone.ID)].Day != 1 {
-		t.Fatalf("handed over issue: %+v", v)
+	if v := get(); len(v.ToTest) != 2 || v.Tests[itoa(alone.ID)] == nil || !v.Tests[itoa(alone.ID)].NotStarted || v.Tests[itoa(alone.ID)].Day != 0 {
+		t.Fatalf("handed over issue: its days wait for the engineer test: %+v", v.Tests[itoa(alone.ID)])
 	}
+	// the engineer tests it: now its days count
+	alex.do("PUT", "/api/v1/issues/"+alone.Identifier+"/release", map[string]any{"tested": true}, 200, nil)
+	if ti := get().Tests[itoa(alone.ID)]; ti == nil || ti.NotStarted || ti.Day != 1 {
+		t.Fatalf("after the engineer test: %+v", ti)
+	}
+	alex.do("PUT", "/api/v1/issues/"+alone.Identifier+"/release", map[string]any{"tested": false}, 200, nil)
 	// Marie tests the epic's issue: the epic is out of user testing
 	marie.do("PUT", "/api/v1/issues/"+notes.Identifier+"/release", map[string]any{"user_tested": true}, 200, nil)
 	if v := get(); len(v.TestingEpics) != 0 || len(v.ToTest) != 1 {
