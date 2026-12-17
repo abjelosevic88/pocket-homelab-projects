@@ -13,6 +13,7 @@ import { FlagPopover, RequestedPopover } from '../components/issue/ReleaseBox'
 import { Select, type Option } from '../components/Select'
 import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
 import FlagsPanel, { compareFlags } from './ReleaseFlags'
+import HandOverDialog from './HandOverDialog'
 import '../styles/releases.css'
 
 type When = 'all' | 'told' | '7' | '30'
@@ -29,6 +30,8 @@ const firstName = (p: Parameters<typeof personName>[0]) => personName(p).split('
 const dueDate = (t: TestInfo) => relDay(`${t.due_by}T00:00:00`)
 
 function TestDeadline({ test }: { test: TestInfo }) {
+  if (test.not_started) return <span className="rel-deadline" title={`Handed over before the engineer test: the ${test.days} days start when an engineer marks it tested`}>
+    <Icon name="clock" size={15} />Days start at engineer test</span>
   const late = test.day - test.days
   const label = test.late ? `${late} ${late === 1 ? 'day' : 'days'} overdue`
     : test.soon ? (test.day === test.days ? 'Due today' : 'Due tomorrow') : `Due ${dueDate(test)}`
@@ -73,6 +76,7 @@ export default function TeamReleases({ team }: { team: Team }) {
   const { toast } = useToast()
   const [search, setSearch] = useSearchParams()
   const [v, setV] = useState<ReleasesView | null>(null)
+  const [handOver, setHandOver] = useState(false)
   const pair = useRemotes().find(r => r.id === REMOTE)?.flag_comparisons?.[team.key]
   const flags = useMemo(() => v?.flags && compareFlags(v.flags, pair), [v?.flags, pair])
   const [err, setErr] = useState('')
@@ -162,11 +166,10 @@ export default function TeamReleases({ team }: { team: Team }) {
       load()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(0) }
   }
-  const handOverEpic = async (id: number) => {
-    const e = (v.epics || []).find(x => x.id === id)
+  const handOverEpic = async (e: { id: number; identifier: string; done?: number }) => {
     try {
-      await putIssueRelease(id, { handed_over: true })
-      toast(`${e?.identifier || 'The epic'} is in user testing`, 'ok', { label: 'Undo', run: async () => { await putIssueRelease(id, { handed_over: false }); load() } })
+      await putIssueRelease(e.id, { handed_over: true })
+      toast(`${e.identifier} is in user testing: ${e.done || 0} ${e.done === 1 ? 'issue' : 'issues'} on the testers’ list`, 'ok', { label: 'Undo', run: async () => { await putIssueRelease(e.id, { handed_over: false }); load() } })
       load()
     } catch (err) { toast(errMsg(err), 'err') }
   }
@@ -232,6 +235,7 @@ export default function TeamReleases({ team }: { team: Team }) {
     if (!x.tested_at && !x.handed_over_at) return 'After the engineer test or a hand-over'
     const t = tests[x.id]
     if (!t) return 'Pending'
+    if (t.not_started) return <span className="rel-test-date" title={`Handed over early. The ${t.days} test days start when an engineer marks it tested.`}><Icon name="calendar" size={15} />Days start at engineer test</span>
     return <span className={`rel-test-date ${t.late ? 'late' : ''}`}>
       <Icon name="calendar" size={15} />
       {t.late ? `Was due ${dueDate(t)}` : `Due ${dueDate(t)} · Day ${t.day} of ${t.days}`}
@@ -476,7 +480,7 @@ export default function TeamReleases({ team }: { team: Team }) {
           <ul className="rel-testing-list">
             {nextTesting.map(x => { const t = tests[x.id]; return <li key={x.id}>
               <Link to={`/issue/${x.identifier}`}>{x.identifier}</Link> {x.title} is in the <strong>next push</strong> and still in user testing
-              {t && <> (day {Math.min(t.day, t.days)} of {t.days}, {t.late ? <span className="rel-late">{lateWords(t)}</span> : `test by ${dueDate(t)}`})</>}.
+              {t && (t.not_started ? <> (handed over early; its {t.days} days start at the engineer test)</> : <> (day {Math.min(t.day, t.days)} of {t.days}, {t.late ? <span className="rel-late">{lateWords(t)}</span> : `test by ${dueDate(t)}`})</>)}.
             </li> })}
             {testingEpics.map(e => {
               const rows = (v.to_test || []).filter(x => x.epic_id === e.id)
@@ -495,9 +499,8 @@ export default function TeamReleases({ team }: { team: Team }) {
         {shown !== 'history' && shown !== 'flags' && <>
           <p className="rel-guide">{guidance[shown]}</p>
           {shown === 'test' && v.can_test && (v.epics || []).length > 0 && <div className="rel-handover">
-            <Select size="sm" className="inline" value={0} label="Hand over an epic" searchable onChange={(id: number) => { if (id) handOverEpic(id) }}
-              options={[{ value: 0, label: 'Hand over an epic to user testing…' }, ...(v.epics || []).filter(e => !testingEpics.some(t => t.id === e.id)).map(e => ({ value: e.id, label: `${e.identifier} ${e.title}` }))]} />
-            <span className="muted small">All its done issues go to the testers’ list now, tested by an engineer or not.</span>
+            <button type="button" className="btn sm" onClick={() => setHandOver(true)}><Icon name="users" size={14} />Hand over an epic…</button>
+            <span className="muted small">Sends all the epic’s done issues to the testers’ list at once.</span>
           </div>}
           {shown === 'next' && pending?.error && <div className="callout danger">{pending.error}</div>}
           {filtersOpen && <div className="rel-filters">
@@ -614,6 +617,8 @@ export default function TeamReleases({ team }: { team: Team }) {
         }} />}
       {edit && <RequestedPopover anchor={edit.at} teamKey={team.key} ship={edit.row} clients={v.clients} onClose={() => setEdit(null)}
         onSave={async body => { const x = edit.row; setEdit(null); try { await putIssueRelease(x.id, body); load() } catch (e) { toast(errMsg(e), 'err') } }} />}
+      {handOver && <HandOverDialog epics={v.epics || []} testDays={v.settings.test_days || 7} onClose={() => setHandOver(false)} onHandOver={handOverEpic}
+        testers={(() => { const n = (v.settings.testers || []).map(id => personName(app.person(id)).split(' ')[0]); return n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0] || 'the testers' })()} />}
       {flagEdit && <FlagPopover anchor={flagEdit.at} ship={flagEdit.row} flags={(v.flags?.list || []).map(f => f.name)} onClose={() => setFlagEdit(null)}
         onSave={async body => { const x = flagEdit.row; setFlagEdit(null); try { await putIssueRelease(x.id, body); toast(body.flag_mode === 'set' ? `${x.identifier} sits behind ${body.flag}` : body.flag_mode === 'none' ? `${x.identifier}: no flag` : `${x.identifier}: flag found by itself`); load() } catch (e) { toast(errMsg(e), 'err') } }} />}
     </div>

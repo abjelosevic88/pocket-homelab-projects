@@ -55,9 +55,11 @@ export interface OpenFlagIssue {
 }
 
 /** How long an issue has waited for its user test. */
-export interface TestInfo { since: string; day: number; days: number; due_by: string; soon: boolean; late: boolean }
+/** not_started: handed over before the engineer test; its days start at that test. */
+export interface TestInfo { since: string; day: number; days: number; due_by: string; soon: boolean; late: boolean; not_started?: boolean }
 
-export interface EpicRef { id: number; identifier: string; title: string }
+/** An epic, with (on the Releases view) how many of its issues are done and not user tested, still open, and whether it is handed over. */
+export interface EpicRef { id: number; identifier: string; title: string; done?: number; open?: number; handed_over_at?: string }
 
 export interface ReleaseInfo {
   id: number; repo: string; version: string; url: string; published_at: string; imported: boolean; note: string
