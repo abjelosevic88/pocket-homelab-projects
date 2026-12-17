@@ -62,7 +62,6 @@
 .rel-state { display: inline-block; font-size: 10.5px; line-height: 16px; padding: 0 6px; margin-right: 6px; border-radius: 8px; background: var(--warning-soft); color: var(--warning); }
 
 /* Release testing and feature flags (0.67) */
-.rel-flags .rel-tr { grid-template-columns: var(--rel-flag-cols); cursor: default; }
 .rel-chip svg { flex: none; }
 .rel-day { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .rel-day.soon { color: var(--warning); font-weight: 600; }
@@ -77,9 +76,6 @@
 .rel-flag-st.on { background: var(--success-soft, color-mix(in srgb, var(--success) 14%, transparent)); color: var(--green-ink); }
 .rel-flag-st.off { background: var(--danger-soft, color-mix(in srgb, var(--danger) 12%, transparent)); color: var(--danger); }
 .rel-flag-st.partial { background: var(--warning-soft); color: var(--warning); }
-.rel-flag-behind { background: color-mix(in srgb, var(--warning) 5%, transparent); }
-.rel-flag-issues { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; }
-.rel-flag-issues a { color: var(--text-2); }
 .rel-env { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); }
 .rel-env-name { width: 180px; }
 .rel-env-ref { width: 220px; }
@@ -119,7 +115,6 @@
 .rel-filters { margin: 12px 0; gap: 8px; }
 .rel-filters .select-trigger { max-width: min(248px, 100%); }
 .rel-results { color: var(--muted); margin: 0 0 10px; font-size: 13px; }
-.rel-search { width: 220px; max-width: 100%; }
 .rel-testing { margin: 8px 0 16px; }
 .rel-empty { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 44px 20px; color: var(--muted); font-size: 14px; }
 .rel-list, .rel-empty { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
@@ -158,7 +153,6 @@
 .rel-page .rel-table { overflow: auto; }
 .rel-page :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rel-page .rel-tr { overflow-wrap: anywhere; }
-.rel-page .rel-filters .segmented { max-width: 100%; flex-wrap: wrap; }
 @container releases (max-width: 760px) {
   .rel-content { padding: 14px 14px 96px; }
   .rel-heading { position: static; padding: 0; margin: 0 0 12px; }
@@ -177,7 +171,7 @@
   .rel-action { grid-column: 2 / 4; }
   .rel-details { padding: 14px; }
   .rel-th { display: none; }
-  .rel-tr, .rel-hist .rel-tr, .rel-flags .rel-tr { grid-template-columns: 1fr auto; gap: 6px; }
+  .rel-tr, .rel-hist .rel-tr { grid-template-columns: 1fr auto; gap: 6px; }
   .rel-tr > [data-label] { font-size: 13px; display: flex; gap: 8px; align-items: center; grid-column: 1 / -1; }
   .rel-tr > [data-label]::before { content: attr(data-label); color: var(--muted); width: 115px; flex: none; }
   .rel-hist-act { justify-content: flex-start; grid-column: 1 / -1; }
@@ -187,7 +181,6 @@
   .rel-hist-row .grow { white-space: normal; grid-column: 1 / -1; grid-row: 2; overflow-wrap: anywhere; }
   .rel-hist-row .muted { grid-column: 1 / -1; overflow-wrap: anywhere; }
   .rel-hist-row > :last-child { grid-column: 2; grid-row: 1; justify-self: end; }
-  .rel-flags .rel-flag-name { grid-column: 1 / -1; white-space: normal; }
 }
 @container changes (max-width: 520px) {
   .rel-guide { margin: 12px 0 16px; }
@@ -195,7 +188,7 @@
   .rel-subject { grid-column: 1; }
   .rel-expand { grid-column: 2; }
   .rel-status, .rel-action { grid-column: 1 / -1; justify-self: stretch; }
-  .rel-action .btn, .rel-search { width: 100%; }
+  .rel-action .btn { width: 100%; }
   .rel-content .btn, .rel-find input, .rel-content .select-trigger.sm { min-height: 40px; }
   .rel-find input { font-size: 16px; }
   .rel-where { gap: 4px 9px; }

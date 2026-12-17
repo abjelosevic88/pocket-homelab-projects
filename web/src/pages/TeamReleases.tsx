@@ -4,13 +4,14 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api, V1 } from '../lib/api'
 import { emitChange, useApp, useLive } from '../lib/app-context'
 import type { Team } from '../lib/types'
-import { daysSince, flagFromWords, flagWord, ignoreReleasePR, linkReleasePR, putIssueRelease, relDateTime, relDay, requestedLabel, type FlagsView, type RelPR, type ReleaseInfo, type ReleasesView, type ShipRow, type TestInfo } from '../lib/releases'
+import { flagFromWords, flagWord, ignoreReleasePR, linkReleasePR, putIssueRelease, relDateTime, relDay, requestedLabel, type RelPR, type ReleaseInfo, type ReleasesView, type ShipRow, type TestInfo } from '../lib/releases'
 import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { Icon } from '../components/icons'
 import { PersonAvatar, personName } from '../components/issue-bits'
 import { FlagPopover, RequestedPopover } from '../components/issue/ReleaseBox'
 import { Select } from '../components/Select'
-import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Segmented, Spinner, useToast, type Anchor } from '../components/ui'
+import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
+import FlagsPanel from './ReleaseFlags'
 import '../styles/releases.css'
 
 type When = 'all' | 'told' | '7' | '30'
@@ -485,54 +486,6 @@ export default function TeamReleases({ team }: { team: Team }) {
         onSave={async body => { const x = flagEdit.row; setFlagEdit(null); try { await putIssueRelease(x.id, body); toast(body.flag_mode === 'set' ? `${x.identifier} sits behind ${body.flag}` : body.flag_mode === 'none' ? `${x.identifier}: no flag` : `${x.identifier}: flag found by itself`); load() } catch (e) { toast(errMsg(e), 'err') } }} />}
     </div>
   )
-}
-
-/** The feature flags: each one's value per environment, those on in
- *  development but not in production first, and the issues behind each. */
-function FlagsPanel({ team, flags, byId, canRead, onRead }: { team: Team; flags: FlagsView; byId: Map<number, ShipRow>; canRead: boolean; onRead: () => void }) {
-  const { toast } = useToast()
-  const [which, setWhich] = useState<'behind' | 'issues' | 'all'>('behind')
-  const [q, setQ] = useState('')
-  const [reading, setReading] = useState(false)
-  const behind = flags.list.filter(f => f.dev === 'on' && f.prod !== 'on')
-  const withIssues = flags.list.filter(f => f.issues.length > 0)
-  const base = which === 'behind' ? behind : which === 'issues' ? withIssues : flags.list
-  const s = q.trim().toUpperCase()
-  const list = (s ? base.filter(f => f.name.includes(s)) : base).slice().sort((a, b) => which === 'behind' ? (a.behind_since || '').localeCompare(b.behind_since || '') : a.name.localeCompare(b.name))
-  const errors = flags.envs.filter(e => e.error)
-  const lastRead = flags.envs.map(e => e.read_at).filter(Boolean).sort()[0]
-  const read = async () => {
-    setReading(true)
-    try { const r = await api.post<{ flags: number }>(`${V1}/teams/${team.key}/releases/flags/read`, {}); toast(`Read ${r.flags} flags`); onRead() }
-    catch (e) { toast(errMsg(e), 'err') } finally { setReading(false) }
-  }
-  const val = (v: string | undefined) => <span className={`rel-flag-st ${v || 'unset'}`}>{v === 'on' ? 'On' : v === 'off' ? 'Off' : '—'}</span>
-  return <>
-    <p className="rel-guide">These switches control who can use a feature. Limited or hidden features are on for development but unavailable to some or all users.</p>
-    {errors.length > 0 && <div className="callout danger"><Icon name="alert" size={15} /><span>{errors.map(e => `${e.name}: ${e.error}`).join(' · ')}</span></div>}
-    <div className="rel-filters">
-      <Segmented size="sm" value={which} onChange={setWhich} label="Which flags" options={[
-        { value: 'behind', label: `Limited or hidden · ${behind.length}` }, { value: 'issues', label: `With issues · ${withIssues.length}` }, { value: 'all', label: `All · ${flags.list.length}` }]} />
-      <span className="spacer" />
-      {canRead && <button type="button" className="btn ghost sm rel-btn" disabled={reading} onClick={read} title={lastRead ? `Last read ${relDateTime(lastRead)}; read again every 30 minutes and after each release` : undefined}>{reading ? <Spinner size={11} /> : <Icon name="refresh" size={12} />}Refresh flags</button>}
-      <input className="rel-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Find a flag…" aria-label="Find a flag" />
-    </div>
-    {!flags.list.length ? <div className="rel-empty muted small">{lastRead ? 'No flags found in the env files.' : 'Waiting for the first check.'}</div>
-      : !list.length ? <div className="rel-empty muted small">{!s && which === 'behind' ? 'Every flag on in development is on in production too.' : 'No flag matches.'}</div> : (
-      <div className="rel-table rel-flags" role="table" style={{ ['--rel-flag-cols' as string]: `minmax(200px, 2fr) ${flags.envs.map(() => 'minmax(84px, 0.7fr)').join(' ')} minmax(130px, 1fr) minmax(140px, 1.4fr)` }}>
-        <div className="rel-tr rel-th" role="row"><span>Flag</span>{flags.envs.map(e => <span key={e.name} title={`${e.files.join(' + ')} at ${e.read_ref || e.ref || '…'}`}>{e.name}{e.prod && <span className="faint"> · prod</span>}</span>)}<span>Limited for</span><span>Issues</span></div>
-        {list.map(f => {
-          const d = f.dev === 'on' && f.prod !== 'on' && f.behind_since ? daysSince(f.behind_since) : -1
-          return <div key={f.name} className={`rel-tr ${d >= 0 ? 'rel-flag-behind' : ''}`} role="row">
-            <span className="rel-flag-name ellipsis" title={f.name}>{f.name}</span>
-            {flags.envs.map(e => <span key={e.name} data-label={e.name} title={f.changed[e.name] ? `Since ${relDay(f.changed[e.name])}` : undefined}>{val(f.envs[e.name])}</span>)}
-            <span data-label="Limited for">{d >= 0 ? <span className={d >= 14 ? 'rel-wait' : ''} title={`On in development since ${relDay(f.behind_since)}`}>{d} day{d === 1 ? '' : 's'}</span> : <span className="faint">—</span>}</span>
-            <span data-label="Issues" className="rel-flag-issues">{f.issues.length ? f.issues.slice(0, 6).map(id => { const x = byId.get(id); return x ? <Link key={id} to={`/issue/${x.identifier}`} title={x.title}>{x.identifier}</Link> : null }) : <span className="faint">—</span>}{f.issues.length > 6 && <span className="muted"> +{f.issues.length - 6}</span>}</span>
-          </div>
-        })}
-      </div>
-    )}
-  </>
 }
 
 /** Merged pull requests without an issue: link one to its issue (live in its
