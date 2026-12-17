@@ -8,6 +8,7 @@ Everything is an environment variable. Nothing is required: `docker run` with on
 | `BASE_URL` | | The public address (`https://projects.example.com`). Used in links (notifications, Pocket Calendar events, Pocket Tasks to-dos, events for Pocket Core, the calendar feed, the git webhook address) and for OIDC |
 | `DATA_DIR` | `./data` | Database, attachments (`files/`), backups |
 | `DB_PATH` | `$DATA_DIR/pocket-projects.db` | |
+| `FLAG_COMPARISONS` | | Optional JSON by connected workspace ID and team key, e.g. `{"2":{"WEB":{"development":"Dev","production":"East production","development_label":"East development"}}}`. Limits the feature flags table to the named pair. If either is missing, all environments appear. Release checks still use the team’s original settings. |
 | `TZ` | `UTC` | The box's time zone: when cycles start and end, when repeating issues are made. Each person can choose their own for due-date reminders |
 | `LOG_LEVEL`, `LOG_FORMAT` | `info`, `text` | `debug` logs every request; `json` for log shippers |
 | `TRUST_PROXY` | `true` | Read the client address from `X-Forwarded-For` |

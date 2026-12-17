@@ -1,7 +1,8 @@
 // Team release lists, announcement tracking and release history.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, V1 } from '../lib/api'
+import { api, REMOTE, V1 } from '../lib/api'
+import { useRemotes } from '../lib/remotes'
 import { emitChange, useApp, useLive } from '../lib/app-context'
 import type { Team } from '../lib/types'
 import { flagFromWords, flagWord, ignoreReleasePR, linkReleasePR, putIssueRelease, relDateTime, relDay, requestedLabel, type RelPR, type ReleaseInfo, type ReleasesView, type ShipRow, type TestInfo } from '../lib/releases'
@@ -11,7 +12,7 @@ import { PersonAvatar, personName } from '../components/issue-bits'
 import { FlagPopover, RequestedPopover } from '../components/issue/ReleaseBox'
 import { Select } from '../components/Select'
 import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
-import FlagsPanel from './ReleaseFlags'
+import FlagsPanel, { compareFlags } from './ReleaseFlags'
 import '../styles/releases.css'
 
 type When = 'all' | 'told' | '7' | '30'
@@ -28,6 +29,8 @@ export default function TeamReleases({ team }: { team: Team }) {
   const { toast } = useToast()
   const [search, setSearch] = useSearchParams()
   const [v, setV] = useState<ReleasesView | null>(null)
+  const pair = useRemotes().find(r => r.id === REMOTE)?.flag_comparisons?.[team.key]
+  const flags = useMemo(() => v?.flags && compareFlags(v.flags, pair), [v?.flags, pair])
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
   const [client, setClient] = useState<number>(0)
@@ -303,7 +306,7 @@ export default function TeamReleases({ team }: { team: Team }) {
     { value: 'waiting', label: 'Needs attention', icon: 'clock' },
     { value: 'told', label: 'Announced', icon: 'check-circle' },
     { value: 'history', label: 'Release history', icon: 'logbook' },
-    { value: 'flags', label: 'Feature flags', icon: 'flag', hint: v.flags?.envs.some(e => e.error) ? 'Couldn’t check availability' : '' },
+    { value: 'flags', label: 'Feature flags', icon: 'flag', hint: flags?.envs.some(e => e.error) ? 'Couldn’t check availability' : '' },
   ]
   const available = views.filter(({ value }) => {
     if (value === 'flag' || value === 'flags') return flagsOn
@@ -409,7 +412,7 @@ export default function TeamReleases({ team }: { team: Team }) {
             {showUnlinked && <UnlinkedPRs team={team} repo={pending.repo} prs={pending.unlinked} canEdit={v.can_test} onChanged={load} />}
           </>}
         </>}
-        {shown === 'flags' && v.flags && <FlagsPanel team={team} flags={v.flags} byId={byId} canRead={v.can_test} onRead={load} />}
+        {shown === 'flags' && flags && <FlagsPanel team={team} flags={flags} byId={byId} canRead={v.can_test} onRead={load} />}
 
         {shown === 'history' && <>
           <p className="rel-guide">Open a version to see its changes and announcements.</p>

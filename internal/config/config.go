@@ -5,6 +5,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -12,8 +13,17 @@ import (
 	"time"
 )
 
+// FlagComparison selects two existing environments for a connected team's flags table.
+type FlagComparison struct {
+	Development      string `json:"development"`
+	Production       string `json:"production"`
+	DevelopmentLabel string `json:"development_label,omitempty"`
+}
+
 // Config holds all runtime settings.
 type Config struct {
+	FlagComparisons map[int64]map[string]FlagComparison // connection ID, then team key
+
 	Host           string
 	Port           int
 	BaseURL        string
@@ -128,6 +138,11 @@ func Load() (*Config, error) {
 		NotifyKind: strings.ToLower(env("NOTIFY_KIND", "apprise")),
 
 		DemoData: envBool("DEMO_DATA", false),
+	}
+	if raw := env("FLAG_COMPARISONS", ""); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &c.FlagComparisons); err != nil {
+			return nil, fmt.Errorf("FLAG_COMPARISONS: %w", err)
+		}
 	}
 	if c.CoreAppURL == "" {
 		c.CoreAppURL = c.BaseURL
