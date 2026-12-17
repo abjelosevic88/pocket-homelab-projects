@@ -88,41 +88,29 @@
 .rel-box .rel-val { gap: 5px; }
 /* Use the available pane width, including when the app sidebar is open. */
 .rel-page {
-  flex: 1; min-height: 0; overflow: auto; container: releases / size;
+  flex: 1; min-height: 0; overflow: auto; container: releases / inline-size;
   --rel-caution: color-mix(in srgb, var(--warning) 72%, var(--text));
 }
-.rel-layout { display: grid; grid-template-columns: 258px minmax(0, 1fr); }
-.rel-nav {
-  display: flex; flex-direction: column; gap: 3px; padding: 24px 12px;
-  border-right: 1px solid var(--border); background: var(--sidebar);
-  position: sticky; top: 0; align-self: start; height: 100cqh; overflow-y: auto;
-}
-.rel-nav h2 { margin: 0 11px 12px; font-size: 17px; }
-.rel-nav button, .rel-settings, .rel-latest, .rel-ver button {
+.rel-latest, .rel-ver button {
   display: flex; align-items: center; gap: 9px; text-align: left; color: var(--text-2);
   font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; padding: 0; border: none; background: none;
 }
-.rel-nav button, .rel-settings { border-radius: 8px; padding: 10px; }
-.rel-nav svg, .rel-settings svg { flex: none; color: var(--muted); }
-.rel-nav button:hover, .rel-settings:hover { background: var(--hover); text-decoration: none; }
-.rel-nav button[aria-current] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 650; }
-.rel-nav button[aria-current] svg { color: inherit; }
-.rel-nav small { display: block; color: var(--rel-caution); font-size: 12px; margin-top: 3px; }
 .rel-count {
   display: inline-flex; align-items: center; justify-content: center; background: var(--surface-2); color: var(--text-2);
   font-weight: 550; font-variant-numeric: tabular-nums; font-size: 12px; min-width: 23px; line-height: 20px; padding: 0 5px; border-radius: 6px;
 }
-.rel-nav .rel-count { margin-left: auto; background: var(--hover); }
-.rel-nav [aria-current] .rel-count { color: var(--accent-ink); background: var(--surface); }
-.rel-history-link { margin-top: 22px; position: relative; }
-.rel-history-link::before { content: ''; position: absolute; top: -13px; inset-inline: 10px; border-top: 1px solid var(--border); }
-.rel-mobile { display: none; }
-.rel-content { min-width: 0; container: changes / inline-size; padding: 24px clamp(20px, 3cqw, 52px) 64px; }
-.rel-heading, .rel-h, .rel-heading h2, .rel-tools, .rel-filters, .rel-results, .rel-footer {
+.rel-content { container: changes / inline-size; padding: 16px 24px 64px; }
+.rel-heading, .rel-tools, .rel-filters, .rel-results, .rel-footer {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
 }
-.rel-heading, .rel-results { justify-content: space-between; }
-.rel-heading h2, .rel-h { font-size: 21px; letter-spacing: -.025em; }
+.rel-heading {
+  position: sticky; top: 0; z-index: 1; background: var(--bg);
+  margin: -16px 0 0; padding: 16px 0 8px;
+}
+.rel-heading .rel-view { width: auto; max-width: 100%; margin-right: auto; font-size: 17px; font-weight: 650; height: 38px; }
+.rel-view .select-caret { margin-left: 4px; }
+.rel-view .select-value > svg { color: var(--accent-ink); flex: none; }
+.rel-results { justify-content: space-between; }
 .rel-guide { margin: 7px 0 21px; color: var(--text-2); line-height: 1.55; font-size: 13.5px; }
 .rel-find { position: relative; width: 210px; max-width: 100%; }
 .rel-find svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); }
@@ -132,7 +120,7 @@
 .rel-filters .select-trigger { max-width: min(248px, 100%); }
 .rel-results { color: var(--muted); margin: 0 0 10px; font-size: 13px; }
 .rel-search { width: 220px; max-width: 100%; }
-.rel-testing { margin-bottom: 16px; }
+.rel-testing { margin: 8px 0 16px; }
 .rel-empty { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 44px 20px; color: var(--muted); font-size: 14px; }
 .rel-list, .rel-empty { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .rel-list { overflow: clip; }
@@ -171,16 +159,14 @@
 .rel-page :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rel-page .rel-tr { overflow-wrap: anywhere; }
 .rel-page .rel-filters .segmented { max-width: 100%; flex-wrap: wrap; }
-@container releases (max-width: 960px) {
-  .rel-layout { display: block; }
-  .rel-nav, .rel-heading h2, .rel-h > span:first-child { display: none; }
-  .rel-mobile { display: block; }
-  .rel-mobile .select-trigger { font-size: 16px; font-weight: 600; height: 44px; margin-bottom: 14px; }
-  .rel-content { padding: 16px 14px 96px; }
-  .rel-tools { width: 100%; }
+@container releases (max-width: 760px) {
+  .rel-content { padding: 14px 14px 96px; }
+  .rel-heading { position: static; padding: 0; margin: 0 0 12px; }
+  .rel-heading .rel-view { flex: 1; height: auto; min-height: 44px; padding-block: 6px; font-size: 16px; }
+  .rel-heading > .btn:not(.icon-only) { order: 1; }
+  .rel-tools { order: 1; width: 100%; }
   .rel-find { flex: 1; min-width: 0; }
   .rel-footer > a { margin: 0; }
-  .rel-settings { padding: 8px 0; }
 }
 @container changes (max-width: 800px) {
   .rel-summary, .rel-list:has(.rel-action) .rel-summary { grid-template-columns: minmax(0, 1fr) auto 34px; gap: 12px; padding: 14px; }
