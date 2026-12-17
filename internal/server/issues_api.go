@@ -246,7 +246,8 @@ type IssueDetail struct {
 	Subscribers []int64             `json:"subscriber_ids"`
 	URL         string              `json:"url"`
 	Branch      string              `json:"branch_name"`
-	Sticky      *store.Sticky       `json:"sticky"` // the viewer's own note on it, null without one
+	Sticky      *store.Sticky       `json:"sticky"`    // the viewer's own note on it, null without one
+	EpicPlan    *epicView           `json:"epic_plan"` // an epic's roadmap plan (roadmap.go), null for other issues
 }
 
 type relationOut struct {
@@ -298,6 +299,7 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 	d.Subscribers = s.store.Subscribers(ctx, is.ID)
 	d.Branch = s.branchName(ctx, a.uid, is)
 	d.Sticky = s.store.Sticky(ctx, is.ID, a.uid)
+	d.EpicPlan = s.epicViewOf(ctx, a, is)
 	if d.SubIssues == nil {
 		d.SubIssues = []*store.Issue{}
 	}
@@ -410,6 +412,7 @@ type issueInput struct {
 	SourceRef      string           `json:"source_ref"`
 	SourceURL      string           `json:"source_url"`
 	Subscribe      *bool            `json:"subscribe"`
+	planInput                       // an epic's start, target launch, Done when and sign-offs (roadmap.go)
 }
 
 func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
@@ -526,6 +529,9 @@ func (s *Server) createIssue(ctx context.Context, a *access, who actor, in issue
 	if teamID == 0 {
 		return nil, badRequest("choose a team (team_id or team)")
 	}
+	if err := s.checkPlan(&store.Issue{IsEpic: in.IsEpic != nil && *in.IsEpic, Identifier: "A new issue"}, in.planInput); err != nil {
+		return nil, err
+	}
 	if err := a.check(teamID, needWrite); err != nil {
 		return nil, err
 	}
@@ -597,6 +603,11 @@ func (s *Server) createIssue(ctx context.Context, a *access, who actor, in issue
 		return nil, err
 	}
 	s.afterIssueCreate(ctx, who, fresh)
+	if in.planInput.any() && fresh.IsEpic {
+		if err := s.applyPlan(ctx, a, who, fresh, in.planInput); err != nil {
+			s.log.Warn("new epic: plan", "epic", fresh.Identifier, "err", err)
+		}
+	}
 	return fresh, nil
 }
 
@@ -1226,11 +1237,20 @@ func (s *Server) updateIssue(ctx context.Context, a *access, who actor, is *stor
 	}
 	before := *is
 	before.LabelIDs = append([]int64(nil), is.LabelIDs...)
+	if err := s.checkPlan(&store.Issue{IsEpic: is.IsEpic || (in.IsEpic != nil && *in.IsEpic), Identifier: is.Identifier}, in.planInput); err != nil {
+		return nil, err
+	}
 	hist, err := s.applyIssueInput(ctx, a, who, team, is, in, false)
 	if err != nil {
 		return nil, err
 	}
 	if len(hist) == 0 && in.SortOrder == nil {
+		if in.planInput.any() {
+			if err := s.applyPlan(ctx, a, who, is, in.planInput); err != nil {
+				return nil, err
+			}
+			return s.store.GetIssue(ctx, is.ID, a.uid)
+		}
 		return is, nil
 	}
 	topic := "projects.issue_updated"
@@ -1249,6 +1269,12 @@ func (s *Server) updateIssue(ctx context.Context, a *access, who actor, is *stor
 		s.epicSwitched(ctx, a, who, fresh)
 	} else if fresh.IsEpic && before.TeamID != fresh.TeamID {
 		_ = s.store.LeaveEpic(ctx, fresh.ID, fresh.TeamID) // its issues stay with their team
+	}
+	if in.planInput.any() {
+		if err := s.applyPlan(ctx, a, who, fresh, in.planInput); err != nil {
+			return nil, err
+		}
+		return s.store.GetIssue(ctx, is.ID, a.uid)
 	}
 	return fresh, nil
 }

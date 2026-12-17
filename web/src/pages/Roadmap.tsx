@@ -1,270 +1,266 @@
-// Roadmap: every project on a timeline from its start to its target date,
-// with milestones and today. Drag a bar to move it, its ends to change a date.
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+// Roadmap: epics planned against time (ATH-942). Four views of the same epics:
+// This week (launches, handovers, starts), a timeline grouped by project, a
+// table and a Kanban by phase; filters live in the address so a view can be
+// shared. Click an epic for its plan: Done when, progress, dates worked back
+// from the target launch, and the testing flow's sign-offs. The old project
+// timeline stays one switch away.
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import '../styles/projects-ui.css'
-import { useApp } from '../lib/app-context'
-import { addDays, addMonths, diffDays, isoDay, parse, shortDate } from '../lib/dates'
-import type { Milestone, Project } from '../lib/types'
+import '../styles/roadmap.css'
+import { useApp, useLive } from '../lib/app-context'
+import { ApiError, api, V1 } from '../lib/api'
+import { addDays, addMonths, isoDay, parse, shortDate } from '../lib/dates'
+import type { Issue } from '../lib/types'
 import { Icon } from '../components/icons'
-import { HealthBadge, PersonAvatar, ProjectMark, ProjectStatusIcon, PROJECT_STATUS_LABEL } from '../components/issue-bits'
-import { TeamMark } from '../components/pickers'
+import { ProjectMark, PersonAvatar, personName } from '../components/issue-bits'
 import { Select } from '../components/Select'
-import { Empty, Field, Modal, Segmented, Switch, useIsMobile, useToast } from '../components/ui'
-import { STATUS_GROUP_ORDER, useProjectPatch } from '../components/project/common'
-import { startDrag } from '../components/project/drag'
+import { Field, Loading, Modal, Popover, Segmented, rectOf, useIsMobile, useToast, type Anchor } from '../components/ui'
+import { EpicPlan, RoadmapData, STAGES, STAGE_COLOR, STAGE_LABEL, Stage, handoverOf, inPeriod, loadRoadmap, monthKey, quarterKey, savePlan } from '../lib/roadmap'
+import ProjectTimeline from '../components/roadmap/ProjectTimeline'
+import { EpicTimeline } from '../components/roadmap/EpicTimeline'
+import { ThisWeek, Period, periodStart } from '../components/roadmap/ThisWeek'
+import { EpicTable, SortKey, sortEpics } from '../components/roadmap/EpicTable'
+import { EpicKanban, KanbanBy } from '../components/roadmap/EpicKanban'
+import { EpicPlanBox } from '../components/roadmap/EpicPlanBox'
 
-type Zoom = 'weeks' | 'months' | 'quarters'
-type GroupBy = 'team' | 'status' | 'lead' | 'none'
-interface Prefs { zoom: Zoom; group: GroupBy; done: boolean }
-const PREFS_KEY = 'pp-roadmap-prefs'
-const PX: Record<Zoom, number> = { weeks: 24, months: 4.6, quarters: 1.6 }
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-interface Span { start: string; end: string }
-interface Drag { id: number; mode: 'move' | 'start' | 'end'; span: Span; orig: Span }
-
-/** A project's effective span (a single date makes a one-day bar). */
-function spanOf(p: Project): Span | null {
-  const s = p.start_date || p.target_date, e = p.target_date || p.start_date
-  return s && e ? { start: s, end: e } : null
-}
-
-function alignStart(day: string, zoom: Zoom): string {
-  const d = parse(day)
-  if (zoom === 'weeks') return addDays(day, -((d.getDay() + 6) % 7))
-  if (zoom === 'months') return isoDay(new Date(d.getFullYear(), d.getMonth(), 1))
-  return isoDay(new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1))
-}
+type View = 'week' | 'timeline' | 'table' | 'kanban'
+const VIEW_KEY = 'pp-roadmap-view'
+const MON_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const list = (v: string | null) => (v ? v.split(',').filter(Boolean) : [])
 
 export default function Roadmap() {
   const app = useApp()
-  const navigate = useNavigate()
   const mobile = useIsMobile()
-  const patch = useProjectPatch()
   const { toast } = useToast()
+  const [sp, setSp] = useSearchParams()
   const today = app.boot?.today || isoDay(new Date())
-  const [prefs, setPrefsRaw] = useState<Prefs>(() => ({ zoom: 'months', group: 'team', done: false, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }))
-  const setPrefs = (p: Partial<Prefs>) => setPrefsRaw(cur => { const n = { ...cur, ...p }; localStorage.setItem(PREFS_KEY, JSON.stringify(n)); return n })
-  const [over, setOver] = useState<Record<number, Span>>({})
-  const [drag, setDrag] = useState<Drag | null>(null)
-  const [dating, setDating] = useState<Project | null>(null)
-  const scroller = useRef<HTMLDivElement>(null)
-  useEffect(() => { setOver({}) }, [app.projects])
+  const [data, setData] = useState<RoadmapData | null>(null)
+  const [unsupported, setUnsupported] = useState(false)
+  const [newEpic, setNewEpic] = useState(false)
+  const [dating, setDating] = useState<EpicPlan | null>(null)
 
-  const px = PX[prefs.zoom]
-  const NAMEW = mobile ? 136 : 280
-  const ROWH = mobile ? 46 : 40
+  const set = (patch: Record<string, string | null>) => setSp(cur => {
+    const n = new URLSearchParams(cur)
+    for (const [k, v] of Object.entries(patch)) { if (v === null || v === '') n.delete(k); else n.set(k, v) }
+    return n
+  }, { replace: true })
+  const view = (sp.get('view') as View) || (localStorage.getItem(VIEW_KEY) as View) || 'week'
+  const setView = (v: View) => { localStorage.setItem(VIEW_KEY, v); set({ view: v }) }
+  const show = sp.get('show') === 'projects' ? 'projects' : 'epics'
+  const selected = Number(sp.get('epic') || 0)
+  const select = (id: number) => set({ epic: id && id !== selected ? String(id) : null })
 
-  const projects = useMemo(() => app.projects.filter(p => prefs.done || (p.status !== 'completed' && p.status !== 'canceled')), [app.projects, prefs.done])
-  const span = (p: Project): Span | null => (drag?.id === p.id ? drag.span : over[p.id] || spanOf(p))
-  const dated = projects.filter(p => spanOf(p))
-  const undated = projects.filter(p => !spanOf(p))
-  const msBy = useMemo(() => {
-    const m = new Map<number, Milestone[]>()
-    for (const x of app.boot?.milestones || []) if (x.target_date) m.set(x.project_id, [...(m.get(x.project_id) || []), x])
-    return m
-  }, [app.boot?.milestones])
-
-  // The visible range: all bars and today, padded, aligned to the zoom's unit.
-  const range = useMemo(() => {
-    let lo = today, hi = today
-    for (const p of dated) { const s = spanOf(p)!; if (s.start < lo) lo = s.start; if (s.end > hi) hi = s.end }
-    const minAhead = prefs.zoom === 'weeks' ? 70 : prefs.zoom === 'months' ? 200 : 420
-    lo = alignStart(addDays(lo, prefs.zoom === 'weeks' ? -14 : -30), prefs.zoom)
-    hi = addDays(hi > addDays(today, minAhead) ? hi : addDays(today, minAhead), prefs.zoom === 'weeks' ? 21 : 75)
-    return { from: lo, days: diffDays(hi, lo) + 1 }
-  }, [dated, today, prefs.zoom])
-  const X = (day: string) => diffDays(day, range.from) * px
-  const W = range.days * px
-
-  // Header ticks: the upper band (months or years) and the lower one (weeks, months or quarters).
-  const ticks = useMemo(() => {
-    const upper: { x: number; label: string }[] = [], lower: { x: number; label: string; strong?: boolean }[] = []
-    const end = addDays(range.from, range.days)
-    if (prefs.zoom === 'weeks') {
-      for (let d = range.from; d < end; d = addDays(d, 7)) lower.push({ x: X(d), label: String(parse(d).getDate()) })
-      for (let d = isoDay(new Date(parse(range.from).getFullYear(), parse(range.from).getMonth(), 1)); d < end; d = addMonths(d, 1)) { const dd = parse(d); upper.push({ x: Math.max(0, X(d)), label: `${MON[dd.getMonth()]} ${dd.getFullYear()}` }) }
-    } else if (prefs.zoom === 'months') {
-      for (let d = range.from; d < end; d = addMonths(d, 1)) { const dd = parse(d); lower.push({ x: X(d), label: MON[dd.getMonth()], strong: dd.getMonth() === 0 }) }
-      for (let y = parse(range.from).getFullYear(); isoDay(new Date(y, 0, 1)) < end; y++) upper.push({ x: Math.max(0, X(isoDay(new Date(y, 0, 1)))), label: String(y) })
-    } else {
-      for (let d = range.from; d < end; d = addMonths(d, 3)) { const dd = parse(d); lower.push({ x: X(d), label: `Q${Math.floor(dd.getMonth() / 3) + 1}`, strong: dd.getMonth() === 0 }) }
-      for (let y = parse(range.from).getFullYear(); isoDay(new Date(y, 0, 1)) < end; y++) upper.push({ x: Math.max(0, X(isoDay(new Date(y, 0, 1)))), label: String(y) })
-    }
-    return { upper, lower }
-  }, [range, prefs.zoom]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const groups = useMemo(() => {
-    const sorted = [...dated].sort((a, b) => (spanOf(a)!.start).localeCompare(spanOf(b)!.start) || a.name.localeCompare(b.name))
-    switch (prefs.group) {
-      case 'team': return [...new Set(sorted.flatMap(p => p.team_ids))].map(id => ({ key: 't' + id, label: app.team(id)?.name || 'Team', icon: <TeamMark team={app.team(id)} size={15} />, items: sorted.filter(p => p.team_ids.includes(id)) })).sort((a, b) => a.label.localeCompare(b.label))
-      case 'status': return STATUS_GROUP_ORDER.map(s => ({ key: s, label: PROJECT_STATUS_LABEL[s], icon: <ProjectStatusIcon status={s} />, items: sorted.filter(p => p.status === s) })).filter(g => g.items.length)
-      case 'lead': return [...new Set(sorted.map(p => p.lead_id || 0))].map(id => ({ key: 'l' + id, label: app.person(id)?.name || 'No lead', icon: <PersonAvatar person={app.person(id)} size={16} />, items: sorted.filter(p => (p.lead_id || 0) === id) }))
-      default: return [{ key: 'all', label: '', icon: null, items: sorted }]
-    }
-  }, [dated, prefs.group, app])
-
-  const scrollToToday = (smooth = false) => { const el = scroller.current; if (el) el.scrollTo({ left: Math.max(0, X(today) - (el.clientWidth - NAMEW) / 3), behavior: smooth ? 'smooth' : 'auto' }) }
-  useLayoutEffect(() => { scrollToToday() }, [prefs.zoom, range.from]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const save = async (p: Project, s: Span) => {
-    const body: Record<string, string> = {}
-    if (p.start_date && s.start !== p.start_date) body.start_date = s.start
-    if (p.target_date && s.end !== p.target_date) body.target_date = s.end
-    if (!p.start_date && s.start !== (p.target_date || '')) body.start_date = s.start
-    if (!p.target_date && s.end !== (p.start_date || '')) body.target_date = s.end
-    if (!Object.keys(body).length) return
-    setOver(o => ({ ...o, [p.id]: s }))
-    const r = await patch(p.id, body)
-    if (!r) { setOver(o => { const n = { ...o }; delete n[p.id]; return n }); return }
-    const before = { start_date: p.start_date, target_date: p.target_date }
-    toast(<>{p.name}: {shortDate(s.start)} → {shortDate(s.end)}</>, 'ok', { label: 'Undo', duration: 6000, run: async () => { setOver(o => ({ ...o, [p.id]: spanOf(p)! })); await patch(p.id, before) } })
-  }
-
-  const down = (p: Project, mode: Drag['mode'], canEdit: boolean) => (e: React.PointerEvent) => {
-    if (!canEdit) return
-    e.stopPropagation()
-    const orig = span(p)!
-    let cur = orig
-    startDrag(e, {
-      onStart: () => setDrag({ id: p.id, mode, span: orig, orig }),
-      onMove: m => {
-        const d = Math.round(m.dx / px)
-        let next: Span
-        if (mode === 'move') next = { start: addDays(orig.start, d), end: addDays(orig.end, d) }
-        else if (mode === 'start') { const s = addDays(orig.start, d); next = { start: s > orig.end ? orig.end : s, end: orig.end } }
-        else { const t = addDays(orig.end, d); next = { start: orig.start, end: t < orig.start ? orig.start : t } }
-        cur = next
-        setDrag({ id: p.id, mode, span: next, orig })
-        // Scroll along near the edges.
-        const sc = scroller.current
-        if (sc) { const b = sc.getBoundingClientRect(); if (m.x > b.right - 36) sc.scrollLeft += 14; else if (m.x < b.left + NAMEW + 24) sc.scrollLeft -= 14 }
-      },
-      onEnd: (_m, moved) => { setDrag(null); if (moved) save(p, cur) },
-      onCancel: () => setDrag(null),
+  const load = useCallback(() => {
+    loadRoadmap().then(d => { setData(d); setUnsupported(false) }).catch(e => {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) setUnsupported(true)
+      else toast((e as Error).message, 'err')
     })
-  }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [load])
+  useLive(load, ['issue', 'epic', 'project'])
 
-  const canEditP = (p: Project) => p.team_ids.some(id => app.canEdit(id))
-  const label = (p: Project) => p.name
-  let rowIndex = 0
+  // filters
+  const f = {
+    q: sp.get('q') || '', project: list(sp.get('project')), stage: list(sp.get('stage')) as Stage[], lead: list(sp.get('lead')), team: list(sp.get('team')),
+    when: sp.get('when') || '', risk: sp.get('risk') === '1', launched: sp.get('launched') !== 'hide',
+  }
+  const all = data?.epics || []
+  const epics = useMemo(() => {
+    const q = f.q.trim().toLowerCase()
+    return all.filter(e => (f.launched || e.phase !== 'launched')
+      && (!q || `${e.title} ${e.identifier} ${e.done_when}`.toLowerCase().includes(q))
+      && (!f.project.length || f.project.includes(String(e.project_id || 0)))
+      && (!f.stage.length || f.stage.includes(e.stage))
+      && (!f.lead.length || f.lead.includes(String(e.assignee_id || 0)))
+      && (!f.team.length || f.team.includes(String(e.team_id)))
+      && (!f.when || inPeriod(e, f.when))
+      && (!f.risk || !!e.risk))
+  }, [all, sp]) // eslint-disable-line react-hooks/exhaustive-deps
+  const hasFilters = !!(f.q || f.project.length || f.stage.length || f.lead.length || f.team.length || f.when || f.risk || !f.launched)
+  const sel = all.find(e => e.id === selected) || null
+
+  const sort = (sp.get('sort') as SortKey) || 'launch'
+  const desc = sp.get('desc') === '1'
+  const sortedRows = useMemo(() => sortEpics(epics, sort, desc, { project: e => app.project(e.project_id)?.name || '~', lead: e => app.person(e.assignee_id)?.name || '~' }), [epics, sort, desc, app])
+  const period = (sp.get('period') as Period) || 'week'
+  const from = sp.get('from') || periodStart(today, period)
+
+  const projectOpts = [...new Set(all.map(e => e.project_id || 0))].map(id => { const p = app.project(id); return { value: String(id), label: p?.name || 'No project', color: p?.color || '#9aa0ad', count: all.filter(e => (e.project_id || 0) === id).length } }).sort((a, b) => a.label.localeCompare(b.label))
+  const leadOpts = [...new Set(all.map(e => e.assignee_id || 0))].map(id => { const p = app.person(id); return { value: String(id), label: p ? personName(p) : 'No lead', avatar: p || null, count: all.filter(e => (e.assignee_id || 0) === id).length } })
+  const stageOpts = STAGES.map(s => ({ value: s, label: STAGE_LABEL[s], color: STAGE_COLOR[s], count: all.filter(e => e.stage === s).length })).filter(o => o.count || f.stage.includes(o.value))
+  const teamOpts = [...new Set(all.map(e => e.team_id))].map(id => ({ value: String(id), label: app.team(id)?.name || 'Team', count: all.filter(e => e.team_id === id).length }))
+  const whenOpts = useMemo(() => {
+    const out: { value: string; label: string }[] = [{ value: '', label: 'Any time' }]
+    const y = parse(today).getFullYear(), q = Math.floor(parse(today).getMonth() / 3)
+    for (let i = -1; i <= 4; i++) { const qq = q + i, yy = y + Math.floor(qq / 4), n = ((qq % 4) + 4) % 4 + 1; out.push({ value: `${yy}-Q${n}`, label: `Q${n} ${yy}` }) }
+    for (let i = -2; i <= 12; i++) { const d = addMonths(isoDay(new Date(y, parse(today).getMonth(), 1)), i); out.push({ value: monthKey(d), label: `${MON_LONG[parse(d).getMonth()]} ${parse(d).getFullYear()}` }) }
+    return out
+  }, [today])
+  const thisQ = quarterKey(today)
+
+  const filters = (
+    <div className="rm-filters" role="search">
+      <span className="rm-filters-label"><Icon name="filter" size={14} />Filters</span>
+      <input type="search" className="rm-search" placeholder="Search epics, Done when…" aria-label="Search epics" value={f.q} onChange={e => set({ q: e.target.value })} />
+      <MultiFilter label="Project" none="All projects" plural="projects" options={projectOpts.map(o => ({ ...o, icon: <span className="rm-sq" style={{ background: o.color }} /> }))} value={f.project} onChange={v => set({ project: v.join(',') })} />
+      <MultiFilter label="Phase" none="All phases" plural="phases" options={stageOpts.map(o => ({ ...o, icon: <span className="rm-dot" style={{ background: o.color }} /> }))} value={f.stage} onChange={v => set({ stage: v.join(',') })} />
+      <MultiFilter label="Lead" none="Anyone" plural="leads" options={leadOpts.map(o => ({ ...o, icon: <PersonAvatar person={o.avatar} size={16} /> }))} value={f.lead} onChange={v => set({ lead: v.join(',') })} />
+      {teamOpts.length > 1 && <MultiFilter label="Team" none="All teams" plural="teams" options={teamOpts} value={f.team} onChange={v => set({ team: v.join(',') })} />}
+      <span className="rm-when"><span className="muted small">Launch</span>
+        <Select size="sm" className="inline" label="Target launch in" value={f.when} searchable={false} onChange={v => set({ when: v })} options={whenOpts.map(o => ({ ...o, label: o.value === thisQ ? `${o.label} (this quarter)` : o.label }))} />
+      </span>
+      <label className="rm-check"><input type="checkbox" checked={f.risk} onChange={e => set({ risk: e.target.checked ? '1' : null })} />At risk only</label>
+      <label className="rm-check"><input type="checkbox" checked={f.launched} onChange={e => set({ launched: e.target.checked ? null : 'hide' })} />Launched</label>
+      {hasFilters && <button type="button" className="btn ghost sm" onClick={() => set({ q: null, project: null, stage: null, lead: null, team: null, when: null, risk: null, launched: null })}>Clear filters</button>}
+    </div>
+  )
+
+  const viewSwitch = (
+    <Segmented size="sm" label="View" value={view} onChange={setView} options={[
+      { value: 'week', label: mobile ? 'Week' : 'This week' }, { value: 'timeline', label: 'Timeline' }, { value: 'table', label: 'Table' }, { value: 'kanban', label: 'Kanban' },
+    ]} />
+  )
+  const canCreate = app.teams.some(t => app.canEdit(t.id))
+  const showSwitch = <ShowSwitch show={show} onShow={v => set({ show: v === 'projects' ? 'projects' : null })} />
+  const d = data?.today || today
+
+  if (unsupported) return (
+    <div className="full-page flex roadmap-page">
+      <div className="page-head"><h1><Icon name="route" size={17} />Roadmap</h1></div>
+      <div className="rm-note"><Icon name="info" size={14} />This workspace's Pocket Projects doesn't plan epics on the roadmap yet: update it to get This week, the epic timeline, the table and the Kanban. Its projects are below.</div>
+      <ProjectTimeline />
+    </div>
+  )
 
   return (
     <div className="full-page flex roadmap-page">
       <div className="page-head">
         <h1><Icon name="route" size={17} />Roadmap</h1>
         <span className="spacer" />
-        <button type="button" className="btn sm" onClick={() => scrollToToday(true)}>Today</button>
-        <Segmented size="sm" label="Zoom" value={prefs.zoom} onChange={z => setPrefs({ zoom: z })} options={[{ value: 'weeks', label: 'Weeks' }, { value: 'months', label: 'Months' }, { value: 'quarters', label: mobile ? 'Qtrs' : 'Quarters' }]} />
+        {viewSwitch}
+        {canCreate && <button type="button" className="btn sm primary" onClick={() => setNewEpic(true)}><Icon name="plus" size={14} />{mobile ? 'Epic' : 'New epic'}</button>}
       </div>
-      <div className="view-bar">
-        <span className="muted small">Group</span>
-        <Select size="sm" className="inline" label="Group by" value={prefs.group} onChange={g => setPrefs({ group: g })}
-          options={[{ value: 'team', label: 'Team' }, { value: 'status', label: 'Status' }, { value: 'lead', label: 'Lead' }, { value: 'none', label: 'No grouping' }]} />
-        <span className="spacer" />
-        <label className="row small muted rm-done"><Switch size="sm" checked={prefs.done} onChange={v => setPrefs({ done: v })} label="Show completed and canceled" />Completed</label>
-      </div>
-      {!app.projects.length ? <Empty title="No projects yet" icon="route">Projects with a start and target date show up here as bars.<div className="mt-s"><button type="button" className="btn sm primary" onClick={() => navigate('/projects?new=1')}><Icon name="plus" size={14} />New project</button></div></Empty> : (
-        <div className="rm-scroll" ref={scroller} style={{ ['--namew' as string]: NAMEW + 'px', ['--rowh' as string]: ROWH + 'px' }}>
-          <div className="rm-canvas" style={{ width: NAMEW + W }}>
-            <div className="rm-header">
-              <div className="rm-corner">{dated.length} project{dated.length === 1 ? '' : 's'}</div>
-              <div className="rm-scale" style={{ width: W }}>
-                <div className="rm-upper">{ticks.upper.map(t => <span key={t.x + t.label} style={{ left: t.x }}>{t.label}</span>)}</div>
-                <div className="rm-lower">{ticks.lower.map(t => <span key={t.x} className={t.strong ? 'strong' : ''} style={{ left: t.x }}>{t.label}</span>)}</div>
-                <span className="rm-today-pill" style={{ left: X(today) }}>{shortDate(today)}</span>
-              </div>
-            </div>
-            <div className="rm-rows">
-              <div className="rm-grid" style={{ left: NAMEW, width: W }} aria-hidden>
-                {prefs.zoom === 'weeks' && Array.from({ length: Math.ceil(range.days / 7) }, (_, i) => <span key={'we' + i} className="rm-weekend" style={{ left: (i * 7 + 5) * px, width: 2 * px }} />)}
-                {ticks.lower.map(t => <span key={t.x} className={`rm-vline ${t.strong ? 'strong' : ''}`} style={{ left: t.x }} />)}
-                <span className="rm-today" style={{ left: X(today) + (prefs.zoom === 'weeks' ? px / 2 : 0) }} />
-              </div>
-              {!dated.length && <div className="rm-row empty"><div className="rm-name muted small">No project has dates yet.</div></div>}
-              {groups.map(g => (
-                <React.Fragment key={g.key}>
-                  {prefs.group !== 'none' && <div className="rm-group"><div className="rm-name">{g.icon}<span className="ellipsis">{g.label}</span><span className="group-count">{g.items.length}</span></div></div>}
-                  {g.items.map(p => {
-                    const s = span(p)!
-                    const left = X(s.start), width = Math.max(px, (diffDays(s.end, s.start) + 1) * px)
-                    const editable = canEditP(p)
-                    const dragging = drag?.id === p.id
-                    const partial = !p.start_date || !p.target_date
-                    const inside = width > label(p).length * 7 + 40
-                    const late = p.target_date && p.target_date < today && p.status !== 'completed' && p.status !== 'canceled'
-                    const pct = Math.round(p.progress.percent)
-                    rowIndex++
-                    return (
-                      <div key={g.key + p.id} className={`rm-row ${rowIndex % 2 ? '' : 'alt'}`} data-pocket-ask={`project:${p.id}`}>
-                        <button type="button" className="rm-name rm-name-btn" onClick={() => navigate(`/project/${p.id}`)} title={p.name}>
-                          <ProjectMark icon={p.icon} color={p.color} size={16} />
-                          <span className="ellipsis grow">{p.name}</span>
-                          {!mobile && (p.last_update || p.status === 'started' || p.status === 'blocked') && <HealthBadge health={p.health} />}
-                          {mobile && <span className={`health-dot-only ${p.health || 'none'}`} title={p.health} />}
-                        </button>
-                        <div className="rm-track" style={{ width: W }}>
-                          <div className={`rm-bar ${partial ? 'partial' : ''} ${dragging ? 'dragging' : ''} ${editable ? 'editable' : ''} ${late ? 'late' : ''}`} data-project-id={p.id}
-                            style={{ left, width, ['--pc' as string]: p.color || '#5e6ad2' }} role="button" tabIndex={0}
-                            title={`${p.name}\n${shortDate(s.start)} → ${shortDate(s.end)} · ${pct}% done`}
-                            onPointerDown={down(p, 'move', editable)} onClick={() => navigate(`/project/${p.id}`)} onKeyDown={e => { if (e.key === 'Enter') navigate(`/project/${p.id}`) }}>
-                            <span className="rm-fill" style={{ width: `${pct}%` }} />
-                            {inside && <span className="rm-label ellipsis">{p.name}</span>}
-                            {editable && <>
-                              <span className="rm-handle l" data-handle="start" onPointerDown={down(p, 'start', editable)} onClick={e => e.stopPropagation()} aria-hidden />
-                              <span className="rm-handle r" data-handle="end" onPointerDown={down(p, 'end', editable)} onClick={e => e.stopPropagation()} aria-hidden />
-                            </>}
-                          </div>
-                          {!inside && <span className="rm-label out ellipsis" style={{ left: left + width + 8 }}>{p.name}</span>}
-                          {(msBy.get(p.id) || []).map(m => <span key={m.id} className={`rm-ms ${m.progress.percent >= 100 ? 'done' : ''}`} style={{ left: X(m.target_date) + px / 2 }} title={`◆ ${m.name} · ${shortDate(m.target_date)} · ${Math.round(m.progress.percent)}%`} />)}
-                          {dragging && <span className="rm-drag-tip" style={{ left: left + width / 2 }}>{shortDate(s.start)} → {shortDate(s.end)} · {diffDays(s.end, s.start) + 1} days</span>}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </React.Fragment>
-              ))}
-            </div>
-          </div>
-          {undated.length > 0 && (
-            <section className="rm-undated">
-              <h3 className="section-title">No dates <span className="group-count">{undated.length}</span></h3>
-              {undated.map(p => (
-                <div key={p.id} className="rm-undated-row">
-                  <button type="button" className="rm-name-btn" onClick={() => navigate(`/project/${p.id}`)}><ProjectStatusIcon status={p.status} /><ProjectMark icon={p.icon} color={p.color} size={16} /><span className="ellipsis">{p.name}</span></button>
-                  <span className="spacer" />
-                  {canEditP(p) && <button type="button" className="btn sm" onClick={() => setDating(p)}><Icon name="calendar" size={14} />Set dates</button>}
-                </div>
-              ))}
-            </section>
-          )}
+      {!(view === 'timeline' && show === 'projects') && filters}
+      <div className="rm-body">
+        <div className="rm-main">
+          {!data ? <Loading /> : view === 'timeline' && show === 'projects' ? <ProjectTimeline head={showSwitch} />
+            : view === 'timeline' ? <EpicTimeline epics={epics} today={d} selected={selected} onSelect={select} onSetDates={setDating} onSaved={load} head={showSwitch} />
+            : view === 'table' ? <EpicTable epics={sortedRows} sort={sort} desc={desc} onSort={k => set(k === sort ? { desc: desc ? null : '1' } : { sort: k, desc: null })} selected={selected} onSelect={select} onSaved={load} />
+            : view === 'kanban' ? <EpicKanban epics={epics} by={(sp.get('by') as KanbanBy) || 'phase'} onBy={b => set({ by: b === 'phase' ? null : b })} selected={selected} onSelect={select} />
+            : <ThisWeek epics={epics} today={d} period={period} start={from} onPeriod={p => set({ period: p === 'week' ? null : p, from: null })} onStart={x => set({ from: x === periodStart(d, period) ? null : x })} onSelect={select} />}
+          {data && !all.length && <div className="rm-note"><Icon name="epic" size={14} />No epics yet. An epic is a feature made of tickets, planned with a start date and a target launch date.{canCreate && <button type="button" className="btn sm" onClick={() => setNewEpic(true)}>New epic</button>}</div>}
         </div>
-      )}
-      {dating && <SetDates p={dating} onClose={() => setDating(null)} onSave={async (s, t) => { const r = await patch(dating.id, { start_date: s, target_date: t }); if (r) { setDating(null); toast(`${dating.name} is on the roadmap`) } }} />}
+        {sel && data && !mobile && <aside className="rm-panel" aria-label={`Plan of ${sel.title}`}>
+          <button type="button" className="btn ghost icon-only sm rm-panel-x" aria-label="Close" onClick={() => select(0)}><Icon name="x" size={15} /></button>
+          <EpicPlanBox plan={sel} today={d} header openLink onChanged={load} />
+        </aside>}
+      </div>
+      {sel && data && mobile && <Modal title={sel.title} onClose={() => select(0)}><EpicPlanBox plan={sel} today={d} openLink onChanged={load} /></Modal>}
+      {newEpic && <NewEpic onClose={() => setNewEpic(false)} onMade={id => { setNewEpic(false); load(); set({ epic: String(id) }) }} />}
+      {dating && <SetDates e={dating} today={today} onClose={() => setDating(null)} onSaved={() => { setDating(null); load() }} />}
     </div>
   )
 }
 
-function SetDates({ p, onClose, onSave }: { p: Project; onClose: () => void; onSave: (s: string, t: string) => void }) {
-  const app = useApp()
-  const today = app.boot?.today || isoDay(new Date())
-  const [s, setS] = useState(p.start_date || today)
-  const [t, setT] = useState(p.target_date || addDays(today, 28))
-  const bad = !!s && !!t && t < s
+function ShowSwitch({ show, onShow }: { show: string; onShow: (v: string) => void }) {
+  return <Segmented size="sm" label="Show" value={show} onChange={onShow} options={[{ value: 'epics', label: 'Epics', title: 'Epics from their start to their target launch' }, { value: 'projects', label: 'Projects', title: 'The old view: projects from start to target' }]} />
+}
+
+interface Opt { value: string; label: string; count?: number; icon?: React.ReactNode }
+function MultiFilter({ label, none, plural, options, value, onChange }: { label: string; none: string; plural: string; options: Opt[]; value: string[]; onChange: (v: string[]) => void }) {
+  const [anchor, setAnchor] = useState<Anchor | null>(null)
+  const summary = !value.length ? none : value.length === 1 ? options.find(o => o.value === value[0])?.label || '1 ' + plural.replace(/s$/, '') : `${value.length} ${plural}`
   return (
-    <Modal title={`Dates for ${p.name}`} size="sm" onClose={onClose} footer={<>
+    <>
+      <button type="button" className={`rm-filter ${value.length ? 'on' : ''}`} aria-haspopup="true" aria-expanded={!!anchor} onClick={e => setAnchor(anchor ? null : rectOf(e.currentTarget))}>
+        <span className="muted">{label}</span><span className="ellipsis">{summary}</span><Icon name="chevron-down" size={12} />
+      </button>
+      {anchor && <Popover anchor={anchor} onClose={() => setAnchor(null)} prefer="below" width={280} label={label}>
+        <div className="rm-opts" role="group" aria-label={label}>
+          {!options.length && <div className="muted small rm-opt">Nothing to pick</div>}
+          {options.map(o => <label key={o.value} className="rm-opt">
+            <input type="checkbox" checked={value.includes(o.value)} onChange={() => onChange(value.includes(o.value) ? value.filter(v => v !== o.value) : [...value, o.value])} />
+            {o.icon}<span className="grow ellipsis">{o.label}</span>{o.count !== undefined && <span className="faint small">{o.count}</span>}
+          </label>)}
+          <div className="rm-opts-foot"><button type="button" className="btn ghost sm" onClick={() => onChange([])}>Select none</button><button type="button" className="btn sm" onClick={() => setAnchor(null)}>Done</button></div>
+        </div>
+      </Popover>}
+    </>
+  )
+}
+
+function NewEpic({ onClose, onMade }: { onClose: () => void; onMade: (id: number) => void }) {
+  const app = useApp()
+  const { toast } = useToast()
+  const teams = app.teams.filter(t => app.canEdit(t.id) && !t.archived_at)
+  const today = app.boot?.today || isoDay(new Date())
+  const [team, setTeam] = useState<number>(teams[0]?.id || 0)
+  const [title, setTitle] = useState('')
+  const [project, setProject] = useState<number>(0)
+  const [lead, setLead] = useState<number>(app.user?.id || 0)
+  const [doneWhen, setDoneWhen] = useState('')
+  const [start, setStart] = useState(today)
+  const [launch, setLaunch] = useState(addDays(today, 63))
+  const [busy, setBusy] = useState(false)
+  const projects = app.projects.filter(p => p.team_ids.includes(team) && p.status !== 'completed' && p.status !== 'canceled')
+  const bad = !!start && !!launch && launch < start
+  const make = async () => {
+    if (!title.trim() || bad) return
+    setBusy(true)
+    try {
+      const is = await api.post<Issue>(`${V1}/issues`, { team_id: team, title: title.trim(), is_epic: true, project_id: project || 0, assignee_id: lead || 0, start_date: start, launch_date: launch, done_when: doneWhen.trim() })
+      toast(<>Epic <b>{is.identifier}</b> is on the roadmap</>)
+      app.reload().catch(() => {})
+      onMade(is.id)
+    } catch (e) { toast((e as Error).message, 'err'); setBusy(false) }
+  }
+  return (
+    <Modal title="New epic" onClose={onClose} footer={<>
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={bad || (!s && !t)} onClick={() => onSave(s, t)}>Save</button>
+      <button type="button" className="btn primary" disabled={busy || !title.trim() || bad || !team} onClick={make}>Create epic</button>
+    </>}>
+      <div className="rm-form">
+        <Field label="Name"><input autoFocus value={title} placeholder="An outcome, e.g. Meetings launched" onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') make() }} /></Field>
+        <Field label="Done when" help="What tells everyone it's done."><textarea rows={2} value={doneWhen} placeholder="e.g. Meetings are on for every workspace and nobody needs the old notes." onChange={e => setDoneWhen(e.target.value)} /></Field>
+        <div className="two-col">
+          {teams.length > 1 && <Field label="Team"><Select value={team} onChange={v => { setTeam(v); setProject(0) }} options={teams.map(t => ({ value: t.id, label: t.name }))} /></Field>}
+          <Field label="Project"><Select value={project} onChange={setProject} options={[{ value: 0, label: 'No project' }, ...projects.map(p => ({ value: p.id, label: p.name, icon: <ProjectMark icon={p.icon} color={p.color} size={14} /> }))]} /></Field>
+          <Field label="Lead"><Select value={lead} onChange={setLead} searchable options={[{ value: 0, label: 'No lead' }, ...app.people.map(p => ({ value: p.id, label: personName(p) }))]} /></Field>
+        </div>
+        <div className="two-col">
+          <Field label="1 · Start date"><input type="date" value={start} max={launch || undefined} onChange={e => setStart(e.target.value)} /></Field>
+          <Field label="2 · Target launch date"><input type="date" value={launch} min={start || undefined} onChange={e => setLaunch(e.target.value)} /></Field>
+        </div>
+        {launch && !bad && <p className="muted small">Target handover {shortDate(handoverOf(launch, 7))}: the last 7 days before the launch are user testing (or the team's own testing days).</p>}
+        {bad && <p className="danger-text small">The target launch date is before the start date.</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function SetDates({ e, today, onClose, onSaved }: { e: EpicPlan; today: string; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useToast()
+  const [s, setS] = useState(e.start_date || today)
+  const [t, setT] = useState(e.launch_date || addDays(e.start_date || today, 63))
+  const bad = !!s && !!t && t < s
+  const save = async () => {
+    try { await savePlan(e.id, { start_date: s, launch_date: t }); toast(`${e.title} is on the roadmap`); onSaved() } catch (err) { toast((err as Error).message, 'err') }
+  }
+  return (
+    <Modal title={`Dates for ${e.title}`} size="sm" onClose={onClose} footer={<>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" disabled={bad || !t} onClick={save}>Save</button>
     </>}>
       <div className="two-col">
-        <Field label="Start"><input type="date" value={s} onChange={e => setS(e.target.value)} /></Field>
-        <Field label="Target"><input type="date" value={t} onChange={e => setT(e.target.value)} /></Field>
+        <Field label="Start date"><input type="date" value={s} onChange={ev => setS(ev.target.value)} /></Field>
+        <Field label="Target launch date"><input type="date" value={t} onChange={ev => setT(ev.target.value)} /></Field>
       </div>
       <div className="chips mt-s">
-        {[['2 weeks', 14], ['4 weeks', 28], ['6 weeks', 42], ['3 months', 91]].map(([l, n]) => <button key={l} type="button" className="chip" onClick={() => setT(addDays(s || today, (n as number) - 1))}>{l}</button>)}
+        {[['4 weeks', 28], ['6 weeks', 42], ['9 weeks', 63], ['3 months', 91]].map(([l, n]) => <button key={l} type="button" className="chip" onClick={() => setT(addDays(s || today, n as number))}>{l}</button>)}
       </div>
-      {bad && <p className="danger-text small mt-s">The target is before the start.</p>}
+      {!bad && t && <p className="muted small mt-s">Target handover {shortDate(handoverOf(t, e.test_days))}</p>}
+      {bad && <p className="danger-text small mt-s">The target launch date is before the start date.</p>}
     </Modal>
   )
 }

@@ -176,6 +176,7 @@ func (s *Server) Router() http.Handler {
 
 			s.teamRoutes(r)
 			s.issueRoutes(r)
+			s.roadmapRoutes(r)
 			s.projectRoutes(r)
 			s.cycleRoutes(r)
 			s.inboxRoutes(r)
