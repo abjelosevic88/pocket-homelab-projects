@@ -96,6 +96,8 @@ export interface ReleasesView {
   flag_off?: ShipRow[]; to_test?: ShipRow[]; tests?: Record<string, TestInfo>
   next_untested?: number; next_in_user_test?: number
   epics?: EpicRef[]; flags?: FlagsView | null; testing_epics?: TestingEpic[]
+  /** the instance has "How to test" (missing on an older connected one) */
+  steps?: boolean
 }
 
 export interface IssueRelease {

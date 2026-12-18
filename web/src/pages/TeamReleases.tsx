@@ -311,7 +311,7 @@ export default function TeamReleases({ team }: { team: Team }) {
     if (x.test_steps === 'ready') return <button type="button" className="rel-chip rel-steps-chip" aria-expanded={details === x.id} onClick={() => setDetails(details === x.id ? 0 : x.id)}
       title="The steps to test it: where to go, what to do, what you should see"><Icon name="checklist" size={12} />How to test</button>
     if (x.test_steps === 'writing') return <span className="rel-chip rel-steps-chip writing" title="Pocket AI is writing the test steps; a few minutes"><span className="ts-pulse" />Writing test steps…</span>
-    if (shown === 'test' && !x.sub_total) return <button type="button" className="rel-chip rel-steps-chip none" onClick={() => setDetails(details === x.id ? 0 : x.id)}
+    if (v.steps && shown === 'test' && !x.sub_total) return <button type="button" className="rel-chip rel-steps-chip none" onClick={() => setDetails(details === x.id ? 0 : x.id)}
       title={x.test_steps === 'failed' ? 'Pocket AI could not write the test steps: open the row to try again or write them by hand' : 'Nobody wrote test steps yet: open the row to have them written'}>
       <Icon name="checklist" size={12} />{x.test_steps === 'failed' ? 'Test steps failed' : 'No test steps yet'}</button>
     return null
@@ -372,7 +372,7 @@ export default function TeamReleases({ team }: { team: Team }) {
             <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={17} />
           </button>
         </div>
-        {expanded && !x.sub_total && (x.test_steps || shown === 'test') && <div className="rel-steps"><RowTestSteps issue={{ id: x.id, identifier: x.identifier, team_id: team.id }} canEdit={v.can_test} /></div>}
+        {expanded && v.steps && !x.sub_total && (x.test_steps || shown === 'test') && <div className="rel-steps"><RowTestSteps issue={{ id: x.id, identifier: x.identifier, team_id: team.id }} canEdit={v.can_test} /></div>}
         {expanded && <div className="rel-details">
           <dl>
             <div><dt>Owner</dt><dd>{p && <PersonAvatar person={p} size={20} />}{personName(p)}</dd></div>

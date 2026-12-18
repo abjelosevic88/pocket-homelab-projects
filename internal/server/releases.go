@@ -1231,6 +1231,7 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 		"slack_channel": channel, "ready": ready, "next": next, "waiting": waiting, "told": told, "releases": rels, "clients": clients,
 		"pending": pending, "flag_off": flagOff, "to_test": toTest, "tests": tests, "next_untested": untested, "next_in_user_test": inUserTest,
 		"epics": s.teamEpicList(ctx, t.ID), "flags": s.flagsView(ctx, t.ID, st, rows), "testing_epics": testingEpics,
+		"steps": true, // this instance has "How to test" (an older connected one does not: the page hides it)
 	})
 }
 
