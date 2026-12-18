@@ -63,10 +63,18 @@ export function TestStepsSection({ issue, steps, canEdit, offer, embedded, onCha
       title="Pocket AI reads the ticket and its pull requests again and writes new steps; these stay until the new ones are in"><Icon name="sparkles" size={13} />Write again…</button>}
   </span>
   const content = <>
-    {writing && <div className="ts-note ts-writing" role="status">
+    {writing && !steps?.waiting_since && <div className="ts-note ts-writing" role="status">
       <span className="ts-pulse" />
       <span className="grow">Pocket AI is writing {body ? 'new test steps' : 'the test steps'}{steps?.started_at ? ` · started ${ago(steps.started_at)}` : ''}.
-        <span className="muted"> It reads the ticket, its pull requests and the screens they change. This takes a few minutes.</span></span>
+        <span className="muted"> It reads the ticket, its pull requests and the screens they change. This takes 5 to 15 minutes; you can leave the page.</span></span>
+      {canEdit && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => stopTestSteps(issue.id))}>Stop</button>}
+    </div>}
+    {writing && !!steps?.waiting_since && <div className="ts-note ts-waiting" role="alert">
+      <Icon name="alert" size={14} />
+      <span className="grow"><b>Pocket AI stopped to ask for an OK</b> · {ago(steps.waiting_since)}.
+        <span className="muted"> {steps.url ? 'It goes on when you answer in its conversation.'
+          : 'It goes on when the person whose Pocket AI writes the steps answers in its conversation. Or stop it and write them again.'}</span></span>
+      {steps.url && <a className="btn sm" href={steps.url} target="_blank" rel="noreferrer">Open the conversation</a>}
       {canEdit && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => stopTestSteps(issue.id))}>Stop</button>}
     </div>}
     {failed && <div className="ts-note ts-failed" role="alert">

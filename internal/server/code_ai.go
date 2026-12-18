@@ -55,6 +55,10 @@ type agentOptions struct {
 		ID           string `json:"id"`
 		Available    bool   `json:"available"`
 		ReadonlyMode string `json:"readonly_mode"`
+		DefaultMode  string `json:"default_mode"`
+		Modes        []struct {
+			ID string `json:"id"`
+		} `json:"modes"`
 	} `json:"providers"`
 	DefaultProvider string `json:"default_provider"`
 }
@@ -70,6 +74,30 @@ func (o *agentOptions) readonlyMode(provider string) string {
 		}
 	}
 	return ""
+}
+
+// unattendedMode is the mode for work nobody watches (test steps): the
+// provider's "auto" (asks only for what is risky) when the given mode would
+// ask before ordinary commands; a mode that never asks stays.
+func (o *agentOptions) unattendedMode(provider, mode string) string {
+	if provider == "" {
+		provider = o.DefaultProvider
+	}
+	for _, p := range o.Providers {
+		if p.ID != provider {
+			continue
+		}
+		switch firstNonEmpty(mode, p.DefaultMode) {
+		case "auto", "bypassPermissions", "full-access", "yolo", "build":
+			return mode
+		}
+		for _, m := range p.Modes {
+			if m.ID == "auto" {
+				return "auto"
+			}
+		}
+	}
+	return mode
 }
 
 func (s *Server) aiSibling(ctx context.Context) (*sibling, error) {

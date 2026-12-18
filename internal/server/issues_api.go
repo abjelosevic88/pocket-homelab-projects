@@ -305,7 +305,7 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 	d.Branch = s.branchName(ctx, a.uid, is)
 	d.Sticky = s.store.Sticky(ctx, is.ID, a.uid)
 	d.EpicPlan = s.epicViewOf(ctx, a, is)
-	d.TestSteps = s.testStepsOut(ctx, is.ID)
+	d.TestSteps = s.testStepsOut(ctx, is.ID, a.uid)
 	if d.SubIssues == nil {
 		d.SubIssues = []*store.Issue{}
 	}

@@ -11,6 +11,9 @@
 .ts-note .grow { flex: 1; min-width: 0; }
 .ts-note + .ts-body, .ts-note + .ts-edit, .ts-note + .ts-empty { border-top: 1px solid var(--border); }
 .ts-writing { background: color-mix(in srgb, #7c3aed 6%, transparent); }
+.ts-waiting { background: var(--warning-soft); flex-wrap: wrap; }
+.ts-waiting .grow { flex: 1 1 240px; } /* on the phone the buttons go under the text */
+.ts-waiting > svg { color: var(--warning); flex: none; }
 .ts-failed { background: var(--warning-soft); }
 .ts-failed > svg { color: var(--warning); flex: none; }
 .ts-empty { display: grid; gap: 10px; padding: 14px 16px; font-size: 13.5px; }

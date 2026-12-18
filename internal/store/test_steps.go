@@ -21,22 +21,28 @@ type TestSteps struct {
 	Auto      bool    `json:"auto"`
 	AskedBy   *int64  `json:"asked_by"`
 	Note      string  `json:"note"`
+	// WaitingSince: Pocket AI asked for an OK in its conversation and waits
+	// for a person since then. URL: that conversation (given to the person
+	// whose Pocket AI it is only).
+	WaitingSince *string `json:"waiting_since"`
+	URL          string  `json:"url,omitempty"`
 
 	DraftID string `json:"-"`
 	RunAs   *int64 `json:"-"`
 	Tries   int    `json:"-"`
 }
 
-const testStepsCols = `issue_id, body, source, written_at, written_by, state, error, draft_id, run_as, asked_by, started_at, auto, tries, note`
+const testStepsCols = `issue_id, body, source, written_at, written_by, state, error, draft_id, run_as, asked_by, started_at, auto, tries, note, waiting_since, thread_url`
 
 func scanTestSteps(row interface{ Scan(...any) error }) (*TestSteps, error) {
 	var t TestSteps
 	var by, runAs, asked sql.NullInt64
-	var written, started sql.NullString
-	if err := row.Scan(&t.IssueID, &t.Body, &t.Source, &written, &by, &t.State, &t.Error, &t.DraftID, &runAs, &asked, &started, &t.Auto, &t.Tries, &t.Note); err != nil {
+	var written, started, waiting sql.NullString
+	if err := row.Scan(&t.IssueID, &t.Body, &t.Source, &written, &by, &t.State, &t.Error, &t.DraftID, &runAs, &asked, &started, &t.Auto, &t.Tries, &t.Note, &waiting, &t.URL); err != nil {
 		return nil, notFound(err)
 	}
 	t.WrittenAt, t.WrittenBy, t.RunAs, t.AskedBy, t.StartedAt = nullStr(written), nullI64(by), nullI64(runAs), nullI64(asked), nullStr(started)
+	t.WaitingSince = nullStr(waiting)
 	return &t, nil
 }
 
@@ -69,7 +75,8 @@ func (s *Store) StartTestSteps(ctx context.Context, t *TestSteps) (bool, error) 
 	}
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO test_steps (issue_id, state, draft_id, run_as, asked_by, started_at, auto, tries, note) VALUES (?, 'writing', ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(issue_id) DO UPDATE SET state = 'writing', error = '', draft_id = excluded.draft_id, run_as = excluded.run_as, asked_by = excluded.asked_by,
-		started_at = excluded.started_at, auto = excluded.auto, tries = tries + excluded.tries, note = excluded.note
+		started_at = excluded.started_at, auto = excluded.auto, tries = tries + excluded.tries, note = excluded.note,
+		waiting_since = NULL, thread_url = ''
 		WHERE test_steps.state != 'writing'`,
 		t.IssueID, t.DraftID, ptrArg(t.RunAs), ptrArg(t.AskedBy), Now(), boolInt(t.Auto), tries, t.Note)
 	if err != nil {
@@ -83,7 +90,7 @@ func (s *Store) StartTestSteps(ctx context.Context, t *TestSteps) (bool, error) 
 // started. False when that writing is no longer the one under way (stopped,
 // or a newer one took its place).
 func (s *Store) FinishTestSteps(ctx context.Context, issueID int64, draftID, body string) (bool, error) {
-	res, err := s.DB.ExecContext(ctx, `UPDATE test_steps SET body = ?, source = 'ai', written_at = ?, written_by = asked_by, state = '', error = ''
+	res, err := s.DB.ExecContext(ctx, `UPDATE test_steps SET body = ?, source = 'ai', written_at = ?, written_by = asked_by, state = '', error = '', waiting_since = NULL
 		WHERE issue_id = ? AND state = 'writing' AND draft_id = ?`, body, Now(), issueID, draftID)
 	if err != nil {
 		return false, err
@@ -95,13 +102,22 @@ func (s *Store) FinishTestSteps(ctx context.Context, issueID int64, draftID, bod
 // FailTestSteps ends a writing without steps (the text from before stays).
 // draftID "" fails whatever writing is under way.
 func (s *Store) FailTestSteps(ctx context.Context, issueID int64, draftID, why string) (bool, error) {
-	res, err := s.DB.ExecContext(ctx, `UPDATE test_steps SET state = 'failed', error = ? WHERE issue_id = ? AND state = 'writing' AND (? = '' OR draft_id = ?)`,
+	res, err := s.DB.ExecContext(ctx, `UPDATE test_steps SET state = 'failed', error = ?, waiting_since = NULL WHERE issue_id = ? AND state = 'writing' AND (? = '' OR draft_id = ?)`,
 		why, issueID, draftID, draftID)
 	if err != nil {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// SetTestStepsWaiting notes whether the writing that draft started stands
+// still, waiting for a person's OK in its conversation (url: where that is).
+func (s *Store) SetTestStepsWaiting(ctx context.Context, issueID int64, draftID string, waiting bool, url string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE test_steps SET waiting_since = CASE WHEN ? THEN COALESCE(waiting_since, ?) ELSE NULL END,
+		thread_url = CASE WHEN ? != '' THEN ? ELSE thread_url END WHERE issue_id = ? AND state = 'writing' AND draft_id = ?`,
+		boolInt(waiting), Now(), url, url, issueID, draftID)
+	return err
 }
 
 // NoteTestStepsFailure records a try that never started (Pocket AI could not

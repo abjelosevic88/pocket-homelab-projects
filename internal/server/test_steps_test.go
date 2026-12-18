@@ -111,6 +111,9 @@ func newStepsAI(t *testing.T) *stepsAI {
 				return
 			}
 			json.NewEncoder(w).Encode(a)
+		case r.Method == "GET" && p == "/api/v1/link/agent-options":
+			w.Write([]byte(`{"default_provider":"claude","providers":[{"id":"claude","available":true,"readonly_mode":"plan","default_mode":"default",
+				"modes":[{"id":"default"},{"id":"acceptEdits"},{"id":"plan"},{"id":"auto"},{"id":"bypassPermissions"}]}]}`))
 		case r.Method == "DELETE" && strings.HasPrefix(p, "/api/v1/link/threads/"):
 			f.deleted = append(f.deleted, strings.TrimPrefix(p, "/api/v1/link/threads/"))
 			w.WriteHeader(204)
@@ -142,6 +145,24 @@ func (f *stepsAI) gone() []string {
 
 type stepsOut struct {
 	TestSteps *store.TestSteps `json:"test_steps"`
+}
+
+func TestUnattendedMode(t *testing.T) {
+	var o agentOptions
+	if err := json.Unmarshal([]byte(`{"default_provider":"claude","providers":[
+		{"id":"claude","default_mode":"default","modes":[{"id":"default"},{"id":"plan"},{"id":"auto"},{"id":"bypassPermissions"}]},
+		{"id":"codex","default_mode":"on-request","modes":[{"id":"read-only"},{"id":"on-request"},{"id":"full-access"}]}]}`), &o); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ provider, mode, want string }{
+		{"", "", "auto"}, {"claude", "default", "auto"}, {"claude", "plan", "auto"}, {"claude", "acceptEdits", "auto"},
+		{"claude", "auto", "auto"}, {"claude", "bypassPermissions", "bypassPermissions"},
+		{"codex", "on-request", "on-request"}, {"codex", "full-access", "full-access"}, {"other", "x", "x"},
+	} {
+		if got := o.unattendedMode(c.provider, c.mode); got != c.want {
+			t.Errorf("unattendedMode(%q, %q) = %q, want %q", c.provider, c.mode, got, c.want)
+		}
+	}
 }
 
 func TestTestSteps(t *testing.T) {
@@ -210,6 +231,10 @@ func TestTestSteps(t *testing.T) {
 			t.Errorf("the prompt misses %q:\n%s", want, text)
 		}
 	}
+	// nobody watches that conversation: not in a mode that asks before every command
+	if asked[0]["mode"] != "auto" {
+		t.Errorf("mode: %v", asked[0]["mode"])
+	}
 	if asked[0]["start"] != true || asked[0]["cwd"] != "/work/web" || asked[0]["host_id"] != float64(3) || asked[0]["ref"] != "WEB-1" || asked[0]["title"] != "WEB-1 · Test steps" {
 		t.Errorf("draft: %+v", asked[0])
 	}
@@ -219,6 +244,27 @@ func TestTestSteps(t *testing.T) {
 	guest.do("GET", "/api/v1/issues/WEB-1/test-steps", nil, 200, &out)
 	guest.do("POST", "/api/v1/issues/WEB-1/test-steps/write", map[string]any{}, 403, nil)
 	guest.do("PUT", "/api/v1/issues/WEB-1/test-steps", map[string]any{"body": "1. x"}, 403, nil)
+
+	// it asks for an OK and stands still: the issue says so; the way to the
+	// conversation is for the person whose Pocket AI it is
+	ai.say("d1", stepsAnswer{Status: "waiting"})
+	waitFor(t, "the waiting", func() bool {
+		alex.do("GET", "/api/v1/issues/WEB-1/test-steps", nil, 200, &out)
+		return out.TestSteps != nil && out.TestSteps.WaitingSince != nil
+	})
+	if out.TestSteps.State != "writing" || !strings.HasSuffix(out.TestSteps.URL, "/t/d1") {
+		t.Errorf("waiting, for the one it runs as: %+v", out.TestSteps)
+	}
+	out = stepsOut{} // a field left out of the answer must not stay from the one before
+	marie.do("GET", "/api/v1/issues/WEB-1/test-steps", nil, 200, &out)
+	if out.TestSteps.WaitingSince == nil || out.TestSteps.URL != "" {
+		t.Errorf("waiting, for a teammate: %+v", out.TestSteps)
+	}
+	ai.say("d1", stepsAnswer{Status: "running"})
+	waitFor(t, "going on", func() bool {
+		alex.do("GET", "/api/v1/issues/WEB-1/test-steps", nil, 200, &out)
+		return out.TestSteps != nil && out.TestSteps.WaitingSince == nil
+	})
 
 	ai.say("d1", stepsAnswer{Status: "idle", Answer: "Done.\n\n## How to test WEB-1\n\n**What changed:** Declined questions are hidden.\n\n**Steps**\n1. Open Questions → the list shows.\n2. Decline one → it is gone."})
 	waitFor(t, "the steps", func() bool {
@@ -289,6 +335,9 @@ func TestTestSteps(t *testing.T) {
 	alex.do("POST", "/api/v1/issues/WEB-1/test-steps/stop", nil, 200, &out)
 	if out.TestSteps == nil || out.TestSteps.State != "failed" || out.TestSteps.Error != "Stopped" {
 		t.Errorf("stopped: %+v", out.TestSteps)
+	}
+	if g := ai.gone(); len(g) != 1 || g[0] != "d3" {
+		t.Errorf("a stopped writing's conversation must end too: %v", g)
 	}
 	// what it says afterwards is not taken
 	ai.say("d3", stepsAnswer{Status: "idle", Answer: "## How to test WEB-1\n\n**Steps**\n1. late → ignored"})
