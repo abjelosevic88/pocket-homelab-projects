@@ -45,6 +45,7 @@ function historyIcon(f: string): string {
   if (f === 'handed_over') return 'users'
   if (f === 'feature_flag') return 'flag'
   if (f === 'ui_test') return 'eye'
+  if (f === 'test_steps') return 'checklist'
   if (f === 'requested_by') return 'users'
   return 'edit'
 }
@@ -103,6 +104,7 @@ export function historySentence(h: History, isMe: (id: number | null) => boolean
         : <>did not run the UI test{branch ? <> of <B>{branch}</B></> : null}</>
       return <>ran the UI test{branch ? <> of <B>{branch}</B></> : null}: <B>{h.to_value === 'passed' ? 'passed' : h.to_value === 'look' ? 'needs a look' : 'failed'}</B></>
     }
+    case 'test_steps': return <>{h.to_value === 'removed' ? 'removed' : h.to_value === 'edited' ? 'edited' : 'wrote'} the <B>test steps</B></>
     case 'released': return <>shipped it to production in <B>{to}</B></>
     case 'tested': return h.to_value === '1' ? (h.actor_app === 'checks' ? <>marked it as engineer tested: {h.to_label || 'its checks passed'}</> : <>marked it as tested</>) : <>took back Tested</>
     case 'handed_over': return h.to_value === '1' ? <>handed it over to the user testers</> : <>took it back from user testing</>

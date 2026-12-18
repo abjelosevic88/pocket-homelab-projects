@@ -33,6 +33,7 @@ import { IssueDeploy, useIssueDeploy } from '../components/issue/Deploy'
 import { copyIssueForAI } from '../lib/issue-copy'
 import { StickyNote } from '../components/issue/StickyNote'
 import { ReleaseBox } from '../components/issue/ReleaseBox'
+import { TestStepsSection } from '../components/issue/TestSteps'
 import { EpicPlanSection } from '../components/roadmap/EpicPlanSection'
 import '../styles/releases.css'
 import { CodeButton, CodeConversations, type CodePanel, sameConversation, CodePanelContext, CodeSide, type IssueCode, useIssueCode } from '../components/issue/CodeWithAI'
@@ -145,6 +146,8 @@ export default function IssuePage() {
   const [copyMenu, setCopyMenu] = useState<Anchor | null>(null)
   const [moveTeam, setMoveTeam] = useState<Anchor | null>(null)
   const [epicAsk, setEpicAsk] = useState(false)
+  const [stepsAsked, setStepsAsked] = useState(false) // "Add test steps" from the menu: the empty section shows
+  useEffect(() => setStepsAsked(false), [ref])
   const uploader = useUploader(d || ({ id: 0, team_id: 0 } as IssueDetail), load)
 
   const canEdit = !!d && app.canEdit(d.team_id) && !d.deleted_at
@@ -230,6 +233,7 @@ export default function IssuePage() {
       { label: 'Add a relation…', icon: 'link', onSelect: () => relAdd.current?.(menu!) },
       { label: 'Add a contact…', icon: 'users', onSelect: () => contactAdd.current?.(menu!) },
       { label: d.is_epic ? 'Turn back into an issue' : 'Make it an epic', icon: 'epic', onSelect: askEpic },
+      ...(d.test_steps === null && !d.is_epic && !app.team(d.team_id)?.releases_on ? [{ label: 'Add test steps', icon: 'checklist', onSelect: () => { setStepsAsked(true); requestAnimationFrame(() => document.getElementById('how-to-test')?.scrollIntoView({ block: 'center' })) } }] : []),
       { label: 'Move to another team…', icon: 'move', onSelect: () => setMoveTeam(menu) },
       { label: d.archived_at ? 'Unarchive' : 'Archive', icon: 'archive', onSelect: () => archive(!d.archived_at) },
       'sep' as const,
@@ -264,6 +268,8 @@ export default function IssuePage() {
           <TitleEditor issue={d} canEdit={canEdit} onSave={async t => { const f = await patchIssue(d.id, { title: t }).catch(e => { toast((e as Error).message, 'err'); return null }); if (f) { merge(f); emitChange({ kind: 'issue', team_ids: [d.team_id], ids: [d.id] }) } }} />
           {mobile && <MobileChips issue={d} onOpen={openProp} canEdit={canEdit} />}
           <Description issue={d} canEdit={canEdit} onSaved={merge} />
+          {d.test_steps !== undefined && !d.deleted_at && <TestStepsSection issue={d} steps={d.test_steps} canEdit={canEdit} offer={stepsAsked || (!!app.team(d.team_id)?.releases_on && !d.is_epic)}
+            onChanged={st => setD(cur => cur && cur.id === d.id ? { ...cur, test_steps: st } : cur)} />}
           {!d.deleted_at && <SharedNotes issue={d} canEdit={canEdit} openId={sharedOpen} onOpen={openShared} />}
           {!d.deleted_at && <div className="ip-private">
             <div className="ip-private-label"><Icon name="lock" size={12} />Only you<span className="faint">· nobody else on the team sees your conversations and notes</span></div>

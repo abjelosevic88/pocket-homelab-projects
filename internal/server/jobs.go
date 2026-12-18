@@ -16,7 +16,7 @@ import (
 func (s *Server) jobs(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
-	var lastCycles, lastHourly, lastPRs time.Time
+	var lastCycles, lastHourly, lastPRs, lastSteps time.Time
 	go s.remoteInboxLoop(ctx)
 	go s.teamSpaceLoop(ctx)
 	go s.releaseLoop(ctx)
@@ -34,6 +34,10 @@ func (s *Server) jobs(ctx context.Context) {
 		}
 		s.recurringJob(ctx)
 		s.uiTestQueueJob(ctx, now) // UI tests that start by themselves (ui_test_auto.go)
+		if now.Sub(lastSteps) >= 2*time.Minute {
+			s.testStepsJob(ctx, now) // test steps written by themselves (test_steps.go)
+			lastSteps = now
+		}
 		s.dueJob(ctx, now)
 		if now.Sub(lastHourly) >= time.Hour {
 			s.updateReminderJob(ctx, now)

@@ -111,6 +111,8 @@ export interface IssueDetail extends Issue {
   sticky?: Sticky | null
   /** An epic's roadmap plan (null for other issues; missing on an older connected instance). */
   epic_plan?: import('./roadmap').EpicPlan | null
+  /** How to test it (null when nobody wrote or asked for steps; missing on an older connected instance). */
+  test_steps?: import('./test-steps').TestSteps | null
 }
 export type StickyColor = 'yellow' | 'green' | 'blue' | 'red' | 'gray'
 /** A sticky note: where an issue stands for you. Nobody else sees it. */

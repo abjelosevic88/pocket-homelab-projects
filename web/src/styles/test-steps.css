@@ -1,0 +1,45 @@
+/* "How to test" on an issue and in a Releases row (components/issue/TestSteps.tsx) */
+.ts-box { overflow: visible; }
+.ts-body { padding: 14px 16px 12px; }
+.ts-body .md { font-size: 14.5px; line-height: 1.6; }
+.ts-body .md > :first-child { margin-top: 0; }
+.ts-body .md > :last-child { margin-bottom: 0; }
+.ts-body .md ol { padding-left: 22px; }
+.ts-body .md ol > li { margin: 6px 0; padding-left: 2px; }
+.ts-body .md ol > li::marker { font-weight: 650; color: var(--accent-ink); }
+.ts-note { display: flex; align-items: center; gap: 10px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; }
+.ts-note .grow { flex: 1; min-width: 0; }
+.ts-note + .ts-body, .ts-note + .ts-edit, .ts-note + .ts-empty { border-top: 1px solid var(--border); }
+.ts-writing { background: color-mix(in srgb, #7c3aed 6%, transparent); }
+.ts-failed { background: var(--warning-soft); }
+.ts-failed > svg { color: var(--warning); flex: none; }
+.ts-empty { display: grid; gap: 10px; padding: 14px 16px; font-size: 13.5px; }
+.ts-empty .row { gap: 8px; flex-wrap: wrap; }
+.ts-edit { display: grid; gap: 8px; padding: 12px; }
+.ts-edit .row { gap: 8px; align-items: center; flex-wrap: wrap; }
+.ts-pulse { width: 8px; height: 8px; border-radius: 50%; background: #7c3aed; flex: none; margin: 0 3px; animation: ts-pulse 1.4s ease-out infinite; }
+@keyframes ts-pulse { 0% { box-shadow: 0 0 0 0 rgba(124, 58, 237, .45); } 80%, 100% { box-shadow: 0 0 0 7px rgba(124, 58, 237, 0); } }
+@media (prefers-reduced-motion: reduce) { .ts-pulse { animation: none; } }
+
+/* the buttons of the head: in line on a wide screen, their own line on the phone */
+.ts-actions { display: contents; }
+
+/* in a row of the Releases page */
+.rel-steps { margin: 0 20px; padding: 14px 0 16px; border-top: 1px solid var(--border-strong); }
+.ts-embedded { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.ts-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 8px 8px 8px 16px; min-height: 44px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.rel-chip.rel-steps-chip { border: 0; padding: 0 8px; line-height: 20px; border-radius: 999px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  color: var(--accent-ink); background: var(--accent-soft); }
+.rel-chip.rel-steps-chip:hover { filter: brightness(.96); }
+.rel-chip.rel-steps-chip.writing { cursor: default; color: #6d28d9; background: color-mix(in srgb, #7c3aed 10%, transparent); }
+.rel-chip.rel-steps-chip.none { color: var(--text-2); background: color-mix(in srgb, var(--text) 6%, transparent); font-weight: 500; }
+@media (max-width: 640px) {
+  .rel-steps { margin: 0 12px; }
+  .ts-body { padding: 12px; }
+  /* the phone: title and "written by" on one line, the buttons under them */
+  .ts-sec .ip-sec-head { flex-wrap: wrap; row-gap: 2px; }
+  .ts-sec .ip-sec-head h3 { white-space: nowrap; }
+  .ts-sec .ip-sec-head .count { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ts-sec .ip-sec-head .spacer { display: none; }
+  .ts-sec .ip-sec-head .ts-actions { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 2px; margin-left: -8px; }
+}

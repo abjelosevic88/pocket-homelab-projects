@@ -10,6 +10,7 @@ import { IssueSearchPicker } from '../components/issues/IssueSearch'
 import { Icon } from '../components/icons'
 import { PersonAvatar, personName } from '../components/issue-bits'
 import { FlagPopover, RequestedPopover } from '../components/issue/ReleaseBox'
+import { RowTestSteps } from '../components/issue/TestSteps'
 import { Select, type Option } from '../components/Select'
 import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
 import FlagsPanel, { compareFlags } from './ReleaseFlags'
@@ -305,6 +306,16 @@ export default function TeamReleases({ team }: { team: Team }) {
     return <a className={`rel-uitest ${t.outcome}`} href={`${V1}/issues/${x.id}/deploy/${t.deploy_id}/report`} target="_blank" rel="noreferrer"
       title={`UI test: ${t.label}${t.reason ? ` — ${t.reason}` : ''}${t.finished_at ? ` · ${relDay(t.finished_at)}` : ''}\nOpen the report`}>UI test {mark}</a>
   }
+  /** Its "How to test": opens the row, where the steps are. */
+  const stepsChip = (x: ShipRow) => {
+    if (x.test_steps === 'ready') return <button type="button" className="rel-chip rel-steps-chip" aria-expanded={details === x.id} onClick={() => setDetails(details === x.id ? 0 : x.id)}
+      title="The steps to test it: where to go, what to do, what you should see"><Icon name="checklist" size={12} />How to test</button>
+    if (x.test_steps === 'writing') return <span className="rel-chip rel-steps-chip writing" title="Pocket AI is writing the test steps; a few minutes"><span className="ts-pulse" />Writing test steps…</span>
+    if (shown === 'test' && !x.sub_total) return <button type="button" className="rel-chip rel-steps-chip none" onClick={() => setDetails(details === x.id ? 0 : x.id)}
+      title={x.test_steps === 'failed' ? 'Pocket AI could not write the test steps: open the row to try again or write them by hand' : 'Nobody wrote test steps yet: open the row to have them written'}>
+      <Icon name="checklist" size={12} />{x.test_steps === 'failed' ? 'Test steps failed' : 'No test steps yet'}</button>
+    return null
+  }
   const announce = (x: ShipRow) => (
     <button type="button" className="btn rel-announce" disabled={busy === x.id}
       aria-label={`Mark as announced for ${x.identifier}`}
@@ -351,6 +362,7 @@ export default function TeamReleases({ team }: { team: Team }) {
               {x.epic_title && group !== 'epic' && <span className="rel-chip" title={x.epic_identifier}><Icon name="epic" size={12} />{x.epic_title}</span>}
               {flagsOn && flagChip(x)}
               {uiTestChip(x)}
+              {stepsChip(x)}
             </div>
           </div>
           <div className="rel-status">{status(x)}</div>
@@ -360,6 +372,7 @@ export default function TeamReleases({ team }: { team: Team }) {
             <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={17} />
           </button>
         </div>
+        {expanded && !x.sub_total && (x.test_steps || shown === 'test') && <div className="rel-steps"><RowTestSteps issue={{ id: x.id, identifier: x.identifier, team_id: team.id }} canEdit={v.can_test} /></div>}
         {expanded && <div className="rel-details">
           <dl>
             <div><dt>Owner</dt><dd>{p && <PersonAvatar person={p} size={20} />}{personName(p)}</dd></div>

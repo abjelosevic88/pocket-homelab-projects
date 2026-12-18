@@ -251,6 +251,8 @@ type IssueDetail struct {
 	Branch      string              `json:"branch_name"`
 	Sticky      *store.Sticky       `json:"sticky"`    // the viewer's own note on it, null without one
 	EpicPlan    *epicView           `json:"epic_plan"` // an epic's roadmap plan (roadmap.go), null for other issues
+	// How to test it (test_steps.go), null when nobody wrote or asked for steps
+	TestSteps *store.TestSteps `json:"test_steps"`
 }
 
 type relationOut struct {
@@ -303,6 +305,7 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 	d.Branch = s.branchName(ctx, a.uid, is)
 	d.Sticky = s.store.Sticky(ctx, is.ID, a.uid)
 	d.EpicPlan = s.epicViewOf(ctx, a, is)
+	d.TestSteps = s.testStepsOut(ctx, is.ID)
 	if d.SubIssues == nil {
 		d.SubIssues = []*store.Issue{}
 	}
