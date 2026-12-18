@@ -25,6 +25,7 @@ type refText struct {
 	Subs                     []refSub
 	Epic                     *refEpic
 	PRs                      []refPR
+	PRsTitle                 string // the pull requests' heading ("Open pull requests" when empty)
 }
 
 type refSub struct {
@@ -113,7 +114,7 @@ func buildRefText(in refText) string {
 		}
 	}
 	if len(in.PRs) > 0 {
-		tail.WriteString("\n## Open pull requests\n")
+		tail.WriteString("\n## " + firstNonEmpty(in.PRsTitle, "Open pull requests") + "\n")
 		for i, pr := range in.PRs {
 			if i == 10 {
 				break
@@ -122,8 +123,8 @@ func buildRefText(in refText) string {
 			if pr.Branch != "" {
 				line += " (branch `" + pr.Branch + "`)"
 			}
-			if pr.State == "draft" {
-				line += " (draft)"
+			if pr.State == "draft" || (in.PRsTitle != "" && pr.State != "" && pr.State != "open") {
+				line += " (" + pr.State + ")"
 			}
 			if pr.URL != "" {
 				line += " " + pr.URL
@@ -154,7 +155,16 @@ func buildRefText(in refText) string {
 // uiTestRefText gathers the issue for buildRefText (teamIDs: the teams whose
 // sub-issues the person starting the test may see).
 func (s *Server) uiTestRefText(ctx context.Context, is *store.Issue, teamIDs []int64) string {
+	return buildRefText(s.issueRefText(ctx, is, teamIDs, false))
+}
+
+// issueRefText gathers the issue; allPRs: its merged and closed pull requests
+// too (a UI test reads only the open ones).
+func (s *Server) issueRefText(ctx context.Context, is *store.Issue, teamIDs []int64, allPRs bool) refText {
 	in := refText{Identifier: is.Identifier, Title: is.Title, Description: is.Description}
+	if allPRs {
+		in.PRsTitle = "Pull requests"
+	}
 	if st, err := s.store.GetState(ctx, is.StateID); err == nil {
 		in.State = st.Name
 	}
@@ -196,7 +206,7 @@ func (s *Server) uiTestRefText(ctx context.Context, is *store.Issue, teamIDs []i
 	if atts, err := s.store.Attachments(ctx, is.ID, 0); err == nil {
 		for i := len(atts) - 1; i >= 0; i-- { // newest first
 			a := atts[i]
-			if a.Kind != "pull_request" || (a.State != "open" && a.State != "draft") {
+			if a.Kind != "pull_request" || (!allPRs && a.State != "open" && a.State != "draft") {
 				continue
 			}
 			var meta struct {
@@ -207,5 +217,5 @@ func (s *Server) uiTestRefText(ctx context.Context, is *store.Issue, teamIDs []i
 			in.PRs = append(in.PRs, refPR{Title: a.Title, URL: a.URL, Branch: meta.Branch, State: a.State, Body: meta.Body})
 		}
 	}
-	return buildRefText(in)
+	return in
 }

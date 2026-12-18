@@ -7,6 +7,7 @@ import { api, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
 import { ago } from '../../lib/format'
 import type { FlagEnv, ReleaseSettings, TeamClient } from '../../lib/releases'
+import { getTeamTestSteps, putTeamTestSteps } from '../../lib/test-steps'
 import { Icon } from '../../components/icons'
 import { PersonAvatar, personName } from '../../components/issue-bits'
 import { Select } from '../../components/Select'
@@ -120,6 +121,8 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
         </div>
       </Section>
 
+      {st.enabled && <TestStepsSettings teamKey={team.key} admin={admin} testers={members.filter(m => testers.has(m.id)).map(m => personName(m))} />}
+
       {st.enabled && <FlagEnvs teamKey={team.key} admin={admin} envs={st.flag_envs || []} ready={!!st.repo && hasToken}
         onSave={async envs => { await save({ flag_envs: envs }, envs.length ? 'Saved: the flags are read now' : 'Feature flags are off') }} />}
 
@@ -171,6 +174,38 @@ function Clients({ teamKey, admin, canWrite }: { teamKey: string; admin: boolean
         onDone={async v => { const c = rename; setRename(null); try { await api.patch(`${V1}/teams/${teamKey}/clients/${c.id}`, { name: v }); list.reload() } catch (e) { toast(errMsg(e), 'err') } }} />}
       {del && <Confirm title={`Delete ${del.name}?`} confirmLabel="Delete" message={del.issues ? `${del.issues} issue${del.issues === 1 ? '' : 's'} keep “Client” but lose the name.` : 'No issue uses it.'}
         onCancel={() => setDel(null)} onConfirm={async () => { const c = del; setDel(null); try { await api.del(`${V1}/teams/${teamKey}/clients/${c.id}`); list.reload() } catch (e) { toast(errMsg(e), 'err') } }} />}
+    </Section>
+  )
+}
+
+/** Test steps: Pocket AI writes each issue's "How to test" when it goes to
+ *  the user testers, and what every test needs to know. */
+function TestStepsSettings({ teamKey, admin, testers }: { teamKey: string; admin: boolean; testers: string[] }) {
+  const { toast } = useToast()
+  const data = useAsync(() => getTeamTestSteps(teamKey), [teamKey])
+  const [guide, setGuide] = useState<string | null>(null)
+  if (data.error || !data.data) return null // an older connected instance has no test steps
+  const st = data.data
+  const save = async (body: { auto?: boolean; guide?: string }, ok: string) => {
+    try { data.setData(await putTeamTestSteps(teamKey, body)); toast(ok) } catch (e) { toast(errMsg(e), 'err') }
+  }
+  const who = testers.length ? testers.join(' and ') : 'the testers'
+  const guideValue = guide ?? st.guide
+  return (
+    <Section title="Test steps" sub={`Every issue can carry a “How to test”: where to go, what to do and what you should see, in plain words, so ${who} don’t have to work it out from the ticket. Pocket AI writes it from the ticket, its pull requests and the screens they change; anyone on the team can correct it.`}>
+      <div className="stack">
+        <label className="row"><Switch label="Write test steps by themselves" checked={st.auto} disabled={!admin}
+          onChange={v => save({ auto: v }, v ? 'Test steps are written when an issue goes to the user testers' : 'Test steps are written only when someone asks')} />
+          <span>Write them when an issue goes to the user testers <span className="muted small">({st.auto && st.auto_by_name
+            ? `with ${st.auto_by_name}’s Pocket AI, two at a time; teammates without a Pocket AI of their own can ask for steps through it too`
+            : 'engineer tested or handed over; they are written with the Pocket AI of whoever switches this on, in the team’s code folder'})</span></span></label>
+        <Field label="For every test" help="What a tester needs for any ticket: where the app to test is, which account to use, where a feature flag is on. Pocket AI puts it under “Before you start”.">
+          <textarea value={guideValue} onChange={e => setGuide(e.target.value)} rows={4} maxLength={4000} disabled={!admin}
+            placeholder={'Test on https://dev.example.com (the development environment), signed in with your own account.\nNew features are behind a flag: they are on there, not in production.'} />
+          {admin && guide !== null && guide !== st.guide && <div className="row mt"><span className="spacer" /><button type="button" className="btn sm" onClick={() => setGuide(null)}>Cancel</button>
+            <button type="button" className="btn primary sm" onClick={async () => { await save({ guide: guideValue }, 'Saved: the next test steps use it'); setGuide(null) }}>Save</button></div>}
+        </Field>
+      </div>
     </Section>
   )
 }

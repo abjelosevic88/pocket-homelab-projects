@@ -64,8 +64,11 @@ type Server struct {
 	bg         context.Context // what background work started by a request lives in (the server's, once it runs)
 	uiWatching sync.Map        // UI test id → followed until it finishes (ui_tests.go)
 	uiPoll     time.Duration   // how often an open UI test is asked for
-	reportMu   sync.Mutex
-	reportKey  []byte // signs the passes of UI test reports (ui_test_report.go)
+	// test steps Pocket AI is writing (test_steps.go): issue id → followed until it ends
+	stepsWatching sync.Map
+	stepsPoll     time.Duration
+	reportMu      sync.Mutex
+	reportKey     []byte // signs the passes of UI test reports (ui_test_report.go)
 
 	mailer *mail.Mailer // e-mail (SMTP); not Ready() without SMTP_HOST
 }
@@ -73,7 +76,7 @@ type Server struct {
 // New creates a server.
 func New(cfg *config.Config, st *store.Store, log *slog.Logger, webFS fs.FS) *Server {
 	ua := "PocketProjects/" + Version + " (+https://github.com/abjelosevic88/pocket-homelab-projects)"
-	s := &Server{cfg: cfg, store: st, log: log, webFS: webFS, started: time.Now(), hub: newHub(), bg: context.Background(), uiPoll: uiTestPoll}
+	s := &Server{cfg: cfg, store: st, log: log, webFS: webFS, started: time.Now(), hub: newHub(), bg: context.Background(), uiPoll: uiTestPoll, stepsPoll: testStepsPoll}
 	s.mailer = &mail.Mailer{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Pass: cfg.SMTPPass, From: cfg.SMTPFrom}
 	if s.mailer.From == "" && cfg.SMTPUser != "" && strings.Contains(cfg.SMTPUser, "@") {
 		s.mailer.From = "Pocket Projects <" + cfg.SMTPUser + ">"
@@ -121,7 +124,8 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	}
 	_ = s.store.PurgeSessions(ctx)
 	s.bg = ctx
-	s.resumeUITests(ctx) // UI tests that were running when the server stopped
+	s.resumeUITests(ctx)   // UI tests that were running when the server stopped
+	s.resumeTestSteps(ctx) // test steps Pocket AI was writing
 	go s.jobs(ctx)
 	if s.core.Configured() {
 		go s.coreLoop(ctx)

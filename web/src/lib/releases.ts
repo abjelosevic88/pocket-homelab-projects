@@ -32,6 +32,8 @@ export interface ShipRow {
   flag_state?: FlagState | null; flag_found?: string
   /** its newest finished UI test (shown only: it ticks nothing) */
   ui_test?: { deploy_id: number; outcome: 'passed' | 'look' | 'failed' | 'skipped'; label: string; reason: string; branch: string; finished_at: string }
+  /** where its "How to test" stands: there, being written by Pocket AI, or a failed try (missing = none) */
+  test_steps?: 'ready' | 'writing' | 'failed'
 }
 
 export type FlagValue = 'on' | 'off' | 'partial' | 'unset'

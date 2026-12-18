@@ -562,6 +562,8 @@ type shipRow struct {
 	MoreSince    string     `json:"more_since"`         // live in this version already, with more work merged since (Next)
 	// Its newest finished UI test (ui_tests.go); shown, never a tick: nothing is signed off by it.
 	UITest *uiTestBrief `json:"ui_test,omitempty"`
+	// Where its "How to test" stands (test_steps.go): ready | writing | failed, "" = none.
+	TestSteps string `json:"test_steps,omitempty"`
 
 	isEpic   bool
 	ownRel   *int64
@@ -772,6 +774,7 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 	}
 	s.fillFlags(ctx, teamID, out)
 	s.fillUITests(ctx, out)
+	s.fillTestSteps(ctx, out)
 	return out, nil
 }
 
