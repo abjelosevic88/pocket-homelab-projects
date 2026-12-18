@@ -44,6 +44,7 @@ const (
 	testStepsMax     = 24 << 10         // the text kept, in bytes
 	testStepsPoll    = 8 * time.Second  // how often a writing is asked for (Server.stepsPoll; tests ask faster)
 	testStepsFor     = 45 * time.Minute // a writing that takes longer is given up
+	testStepsWait    = 5 * time.Minute  // a writing that started by itself and waits for an OK longer is given up
 	testStepsAtOnce  = 2                // writings a team has under way by themselves
 	testStepsRetry   = 30 * time.Minute // a failed try that started by itself waits this long
 	testStepsTries   = 3                // tries by themselves per issue
@@ -55,13 +56,18 @@ var stepsNow = time.Now
 
 // testStepsOut is an issue's steps as the page gets them (null when it has
 // none and nobody asked for them).
-func (s *Server) testStepsOut(ctx context.Context, issueID int64) *store.TestSteps {
+// viewer: who reads it (the way to the conversation in Pocket AI is for the
+// person whose Pocket AI it is: nobody else can open it).
+func (s *Server) testStepsOut(ctx context.Context, issueID, viewer int64) *store.TestSteps {
 	t, err := s.store.GetTestSteps(ctx, issueID)
 	if err != nil {
 		return nil
 	}
 	if t.State == "writing" {
 		s.watchTestSteps(t.IssueID)
+	}
+	if t.State != "writing" || t.RunAs == nil || *t.RunAs != viewer {
+		t.URL = ""
 	}
 	return t
 }
@@ -72,7 +78,7 @@ func (s *Server) handleTestSteps(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "issue")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"test_steps": s.testStepsOut(r.Context(), is.ID)})
+	writeJSON(w, http.StatusOK, map[string]any{"test_steps": s.testStepsOut(r.Context(), is.ID, me(r))})
 }
 
 // handlePutTestSteps: a person writes or corrects the steps (an empty body
@@ -96,7 +102,7 @@ func (s *Server) handlePutTestSteps(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "keep the test steps under 24 KB")
 		return
 	}
-	had := s.testStepsOut(ctx, is.ID)
+	had := s.testStepsOut(ctx, is.ID, me(r))
 	if body == "" && had != nil && had.State == "writing" {
 		writeErr(w, http.StatusConflict, "Pocket AI is writing the steps right now; stop it first")
 		return
@@ -120,7 +126,7 @@ func (s *Server) handlePutTestSteps(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.AddHistory(ctx, store.History{IssueID: &is.ID, ActorID: ptr(me(r)), Field: "test_steps", ToValue: what, ToLabel: label})
 	}
 	s.send(ctx, change{Kind: "issue", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}, ActorID: me(r)})
-	writeJSON(w, http.StatusOK, map[string]any{"test_steps": s.testStepsOut(ctx, is.ID)})
+	writeJSON(w, http.StatusOK, map[string]any{"test_steps": s.testStepsOut(ctx, is.ID, me(r))})
 }
 
 // handleWriteTestSteps asks Pocket AI for the steps (again, when there are
@@ -153,7 +159,7 @@ func (s *Server) handleWriteTestSteps(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "test steps")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"test_steps": s.testStepsOut(ctx, is.ID)})
+	writeJSON(w, http.StatusAccepted, map[string]any{"test_steps": s.testStepsOut(ctx, is.ID, me(r))})
 }
 
 // handleStopTestSteps gives a writing up (the conversation in Pocket AI stays
@@ -165,10 +171,14 @@ func (s *Server) handleStopTestSteps(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "issue")
 		return
 	}
+	was, _ := s.store.GetTestSteps(ctx, is.ID)
 	if ok, _ := s.store.FailTestSteps(ctx, is.ID, "", "Stopped"); ok {
 		s.send(ctx, change{Kind: "issue", TeamIDs: []int64{is.TeamID}, IDs: []int64{is.ID}})
+		if was != nil {
+			s.dropStepsThread(ctx, was) // or it would go on working, or wait for an OK for ever
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"test_steps": s.testStepsOut(ctx, is.ID)})
+	writeJSON(w, http.StatusOK, map[string]any{"test_steps": s.testStepsOut(ctx, is.ID, me(r))})
 }
 
 // ---------- the team's choices ----------
@@ -354,7 +364,15 @@ func (s *Server) writeTestSteps(ctx context.Context, is *store.Issue, by int64, 
 	if len(files) > 0 {
 		body["files"] = files
 	}
-	for k, v := range map[string]string{"provider": tai.Provider, "model": tai.Model, "effort": tai.Effort, "mode": tai.Mode} {
+	// nobody sits in this conversation: with a mode that asks before commands
+	// it would stand still at the first one, so it runs in the one that asks
+	// only for what is risky (the prompt allows it to read, nothing else)
+	mode := tai.Mode
+	var opts agentOptions
+	if err := sb.call(ctx, http.MethodGet, "/api/v1/link/agent-options", nil, &opts); err == nil {
+		mode = opts.unattendedMode(tai.Provider, tai.Mode)
+	}
+	for k, v := range map[string]string{"provider": tai.Provider, "model": tai.Model, "effort": tai.Effort, "mode": mode} {
 		if v != "" {
 			body[k] = v
 		}
@@ -381,9 +399,10 @@ func (s *Server) writeTestSteps(ctx context.Context, is *store.Issue, by int64, 
 	if draft.URL != "" && !strings.HasPrefix(draft.URL, "http") {
 		draft.URL = sb.public + draft.URL
 	}
+	_ = s.store.SetTestStepsWaiting(ctx, is.ID, draft.ID, false, draft.URL)
 	// among that person's conversations of the issue, as what it is
 	_ = s.store.SaveThread(ctx, &store.IssueThread{IssueID: is.ID, UserID: u.ID, DraftID: draft.ID, Action: "Test steps", Cwd: shortCwd(cwd), URL: draft.URL, State: draft.Status})
-	s.log.Info("test steps: writing", "issue", is.Identifier, "as", u.ID, "auto", auto)
+	s.log.Info("test steps: writing", "issue", is.Identifier, "as", u.ID, "auto", auto, "mode", mode)
 	s.watchTestSteps(is.ID)
 	return nil
 }
@@ -779,9 +798,24 @@ func (s *Server) stepTestSteps(ctx context.Context, t *store.TestSteps) bool {
 		}
 		return false // not reachable right now: asked again
 	}
+	// it asked for an OK and stands still: the issue says so (a person can
+	// give it in the conversation); by itself there is nobody to ask
+	if waits := a.Status == "waiting"; waits != (t.WaitingSince != nil) {
+		if err := s.store.SetTestStepsWaiting(ctx, t.IssueID, t.DraftID, waits, ""); err == nil {
+			s.testStepsChanged(ctx, t.IssueID)
+		}
+	} else if waits && t.Auto {
+		if at := store.ParseTime(*t.WaitingSince); !at.IsZero() && stepsNow().Sub(at) > testStepsWait {
+			s.dropStepsThread(ctx, t)
+			return end("Pocket AI asked for an OK in its conversation and nobody was there to give it")
+		}
+	}
 	verdict, body, why := stepsVerdict(a, age)
 	switch verdict {
 	case "failed":
+		if t.Auto {
+			s.dropStepsThread(ctx, t)
+		}
 		return end(why)
 	case "done":
 		won, err := s.store.FinishTestSteps(ctx, t.IssueID, t.DraftID, body)
@@ -808,6 +842,28 @@ func (s *Server) stepTestSteps(ctx context.Context, t *store.TestSteps) bool {
 		return true
 	}
 	return false
+}
+
+// dropStepsThread ends the conversation of a writing nobody waits for any
+// more, in Pocket AI and among the issue's conversations.
+func (s *Server) dropStepsThread(ctx context.Context, t *store.TestSteps) {
+	if t.DraftID == "" || t.RunAs == nil {
+		return
+	}
+	u, err := s.store.GetUser(ctx, *t.RunAs)
+	if err != nil {
+		return
+	}
+	sb, err := s.siblingFor(ctx, u, aiApp)
+	if err != nil {
+		return
+	}
+	if err := sb.call(ctx, http.MethodDelete, "/api/v1/link/threads/"+url.PathEscape(t.DraftID), nil, nil); err != nil {
+		return
+	}
+	if th, err := s.store.FindThread(ctx, t.IssueID, u.ID, t.DraftID); err == nil {
+		_ = s.store.DeleteThread(ctx, th.ID)
+	}
 }
 
 // testStepsChanged tells the open pages that an issue's steps changed.

@@ -14,6 +14,10 @@ export interface TestSteps {
   state: '' | 'writing' | 'failed'
   error: string
   started_at: string | null
+  /** Pocket AI asked for an OK in its conversation and stands still since then */
+  waiting_since?: string | null
+  /** that conversation; only for the person whose Pocket AI writes them */
+  url?: string
   /** the writing started by itself (the issue went to the user testers) */
   auto: boolean
   asked_by: number | null
