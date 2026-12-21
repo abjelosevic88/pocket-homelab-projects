@@ -163,7 +163,7 @@ function KanbanCard({ e, by, selected, onSelect, onChanged, draggable, onDrag }:
         <span>{e.risk ? RISK_LABEL[e.risk] + ' · ' : ''}{e.ready && by === 'phase' ? 'Ready to launch · ' : ''}{e.done}/{t} tickets</span>
         <button type="button" className="rm-klead" disabled={!can} title={can ? `Lead: ${lead ? personName(lead) : 'nobody'} · click to change` : `Lead: ${lead ? personName(lead) : 'nobody'}`}
           onClick={ev => { ev.stopPropagation(); setPick({ what: 'lead', at: rectOf(ev.currentTarget) }) }}>
-          <PersonAvatar person={lead} size={22} />{!lead && <span>Lead</span>}
+          <PersonAvatar person={lead} size={22} />{!lead && <span className="rm-klead-l">Lead</span>}
         </button>
       </span>
 
