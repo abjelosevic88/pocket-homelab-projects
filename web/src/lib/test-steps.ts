@@ -31,9 +31,9 @@ export const putTestSteps = (ref: string | number, body: string) => api.put<Answ
 export const writeTestSteps = (ref: string | number, note = '') => api.post<Answer>(`${V1}/issues/${ref}/test-steps/write`, { note }).then(r => r.test_steps)
 export const stopTestSteps = (ref: string | number) => api.post<Answer>(`${V1}/issues/${ref}/test-steps/stop`).then(r => r.test_steps)
 
-/** A team's choices: written by themselves when an issue goes to the user
- *  testers (as auto_by, who lends their Pocket AI), and what every test needs to know. */
+/** A team's choices: what every test needs to know. auto/auto_by are always
+ *  off since 0.73.3 (steps are never written by themselves). */
 export interface TeamTestSteps { auto: boolean; auto_by: number | null; auto_by_name: string; guide: string }
 
 export const getTeamTestSteps = (team: string) => api.get<TeamTestSteps>(`${V1}/teams/${team}/test-steps`)
-export const putTeamTestSteps = (team: string, body: { auto?: boolean; guide?: string }) => api.put<TeamTestSteps>(`${V1}/teams/${team}/test-steps`, body)
+export const putTeamTestSteps = (team: string, body: { guide?: string }) => api.put<TeamTestSteps>(`${V1}/teams/${team}/test-steps`, body)
