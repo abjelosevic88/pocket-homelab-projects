@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -144,10 +143,6 @@ func (s *Server) handleGitHook(w http.ResponseWriter, r *http.Request) {
 				s.gitComplete(ctx, who, is, "git", pr.HTMLURL)
 			case state == "open" && (p.Action == "opened" || p.Action == "reopened" || p.Action == "ready_for_review"):
 				s.gitMove(ctx, who, is, "review")
-			}
-			// opened, or new commits ("synchronize" on GitHub, "synchronized" on Forgejo / Gitea): its UI test, for teams that run it by itself
-			if state == "open" && slices.Contains([]string{"opened", "reopened", "ready_for_review", "synchronize", "synchronized"}, p.Action) {
-				s.autoUITest(ctx, is, pr.Head.Ref, pr.Head.SHA)
 			}
 		}
 	default:

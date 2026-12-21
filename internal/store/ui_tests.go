@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
-	"time"
 )
 
 // UITest is one UI test of an issue's branch: Pocket AI ran it on the team's
@@ -247,17 +246,6 @@ func (s *Store) SaveTeamUITests(ctx context.Context, teamID int64, t TeamUITests
 
 // ---------- UI tests that start by themselves ----------
 
-// QueuedUITest is a UI test waiting to start by itself.
-type QueuedUITest struct {
-	ID       int64
-	IssueID  int64
-	Branch   string
-	SHA      string
-	UserID   int64
-	PushedAt time.Time
-	Tries    int
-}
-
 // SameCommit: two commit ids name the same commit (one may be the short form).
 func SameCommit(a, b string) bool {
 	a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
@@ -265,86 +253,6 @@ func SameCommit(a, b string) bool {
 		return false
 	}
 	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
-}
-
-// QueueUITest queues a UI test of the issue's branch after a push (now is
-// when the push was seen). A commit that was queued or tested before is never
-// queued again (false). A newer push replaces the one waiting for that branch
-// and the quiet time starts again.
-func (s *Store) QueueUITest(ctx context.Context, issueID int64, branch, sha string, userID int64, now time.Time) (bool, error) {
-	branch, sha = strings.TrimSpace(branch), strings.TrimSpace(sha)
-	if issueID <= 0 || branch == "" || userID <= 0 {
-		return false, nil
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	if sha != "" {
-		rows, err := tx.QueryContext(ctx, `SELECT sha FROM ui_test_queue WHERE issue_id = ? AND sha != '' UNION SELECT sha FROM ui_tests WHERE issue_id = ? AND sha != ''`, issueID, issueID)
-		if err != nil {
-			return false, err
-		}
-		seen := false
-		for rows.Next() {
-			var known string
-			if err := rows.Scan(&known); err != nil {
-				rows.Close()
-				return false, err
-			}
-			seen = seen || SameCommit(known, sha)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return false, err
-		}
-		if seen {
-			return false, nil
-		}
-	}
-	at := now.UTC().Format(time.RFC3339Nano)
-	res, err := tx.ExecContext(ctx, `UPDATE ui_test_queue SET sha = ?, user_id = ?, pushed_at = ?, tries = 0 WHERE issue_id = ? AND branch = ? AND state = 'queued'`, sha, userID, at, issueID, branch)
-	if err != nil {
-		return false, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ui_test_queue (issue_id, branch, sha, user_id, pushed_at) VALUES (?, ?, ?, ?, ?)`, issueID, branch, sha, userID, at); err != nil {
-			return false, err
-		}
-	}
-	return true, tx.Commit()
-}
-
-// WaitingUITests lists the queued UI tests, the longest waiting first.
-func (s *Store) WaitingUITests(ctx context.Context) ([]QueuedUITest, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, issue_id, branch, sha, COALESCE(user_id, 0), pushed_at, tries FROM ui_test_queue WHERE state = 'queued' ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []QueuedUITest
-	for rows.Next() {
-		var q QueuedUITest
-		var at string
-		if err := rows.Scan(&q.ID, &q.IssueID, &q.Branch, &q.SHA, &q.UserID, &at, &q.Tries); err != nil {
-			return nil, err
-		}
-		q.PushedAt = ParseTime(at)
-		out = append(out, q)
-	}
-	return out, rows.Err()
-}
-
-// CloseQueuedUITest ends a queued UI test: "started" (with its run in Pocket AI) or "dropped" (note says why).
-func (s *Store) CloseQueuedUITest(ctx context.Context, id int64, state, note string, deployID int64) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE ui_test_queue SET state = ?, note = ?, deploy_id = ?, done_at = ? WHERE id = ? AND state = 'queued'`, state, note, ptrArg(&deployID), Now(), id)
-	return err
-}
-
-// RetryQueuedUITest counts a try that could not start (the test machine was busy).
-func (s *Store) RetryQueuedUITest(ctx context.Context, id int64, note string) {
-	_, _ = s.DB.ExecContext(ctx, `UPDATE ui_test_queue SET tries = tries + 1, note = ? WHERE id = ? AND state = 'queued'`, note, id)
 }
 
 // ---------- signing ----------

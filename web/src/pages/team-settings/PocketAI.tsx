@@ -3,11 +3,9 @@
 // member, their own server, folder, login and agent, and their own deploy.
 import { useEffect, useMemo, useState } from 'react'
 import { api, V1 } from '../../lib/api'
-import { useApp } from '../../lib/app-context'
 import type { AgentChoice, AgentOptions, DeployConfig, DeployInfo, MyAI, PersonAI, Team, TeamAI, TeamUITests } from '../../lib/types'
 import { FolderInput } from '../../components/FolderInput'
 import { Icon } from '../../components/icons'
-import { personName } from '../../components/issue-bits'
 import { type Option, Select } from '../../components/Select'
 import { errMsg, Field, Loading, useAsync, useToast } from '../../components/ui'
 import { Section } from '../settings/common'
@@ -287,10 +285,9 @@ function DeploySettings({ team, admin, hostOpts }: { team: Team; admin: boolean;
   )
 }
 
-/** What the team does with its UI tests: the result as a comment on the issue, and running them by themselves.
- *  Saved at once, by team admins. */
+/** What the team does with its UI tests: the result as a comment on the issue. Each UI test is started by a
+ *  person from the issue, on their own Pocket AI (nothing runs by itself). Saved at once, by team admins. */
 function UITestChoices({ team, admin }: { team: Team; admin: boolean }) {
-  const app = useApp()
   const { toast } = useToast()
   const st = useAsync(() => api.get<TeamUITests>(`${V1}/teams/${team.key}/ui-test`), [team.key])
   const [busy, setBusy] = useState(false)
@@ -301,7 +298,6 @@ function UITestChoices({ team, admin }: { team: Team; admin: boolean }) {
     try { st.setData(await api.put<TeamUITests>(`${V1}/teams/${team.key}/ui-test`, patch)); toast(ok) }
     catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
-  const by = c.auto_by ? (c.auto_by === app.user?.id ? 'you' : personName(app.person(c.auto_by))) : 'whoever switched it on'
   return (
     <div className="stack">
       <div className="ui-sublabel">UI tests</div>
@@ -311,13 +307,6 @@ function UITestChoices({ team, admin }: { team: Team; admin: boolean }) {
         <span><b>Write the result as a comment on the issue</b><small className="muted">{c.comment
           ? 'Each UI test adds one comment: what changed, the checks, the screens to look at and a link to the report. People who follow the issue are told.'
           : 'The result shows in the issue’s Deploy section and in its Activity only.'}</small></span>
-      </label>
-      <label className="ai-send-now">
-        <input type="checkbox" checked={c.auto} disabled={!admin || busy}
-          onChange={e => save({ auto: e.target.checked }, e.target.checked ? 'UI tests now run by themselves' : 'UI tests no longer run by themselves')} />
-        <span><b>Run the UI test by itself when a pull request gets new commits</b><small className="muted">{c.auto
-          ? <>Starts 10 minutes after the last push to an issue’s pull request, once the test machine is free, and runs as {by}. A run that would need a deploy first only leaves a line in the issue’s Activity.</>
-          : <>Off: someone starts each UI test from the issue.</>}</small></span>
       </label>
     </div>
   )
