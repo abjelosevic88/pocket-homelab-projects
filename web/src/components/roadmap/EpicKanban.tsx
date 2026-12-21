@@ -171,7 +171,7 @@ function KanbanCard({ e, by, selected, onSelect, onChanged, draggable, onDrag }:
       <span onClick={stop} onKeyDown={stop}>
       {pick?.what === 'lead' && <PickerMenu anchor={pick.at} items={items.people(e.team_id, false)} selected={e.assignee_id || 0} placeholder="Lead (who owns it)…"
         onPick={v => { if (v !== e.assignee_id) run(() => patchIssue(e.id, { assignee_id: v }), `${e.identifier}: lead is ${personName(app.person(v))}`) }} onClose={() => setPick(null)} />}
-      {pick?.what === 'project' && <PickerMenu anchor={pick.at} items={items.projects(e.team_id, false, e.project_id)} selected={e.project_id || 0} placeholder="Move to project…"
+      {pick?.what === 'project' && <PickerMenu anchor={pick.at} items={items.projects(e.team_id, false)} selected={e.project_id || 0} placeholder="Move to project…"
         onPick={v => { if (v !== e.project_id) run(() => patchIssue(e.id, { project_id: v }), `${e.identifier} moved to ${app.project(v)?.name || 'the project'}`) }} onClose={() => setPick(null)} />}
       </span>
     </div>
