@@ -38,7 +38,7 @@ export default function Roadmap() {
   const today = app.boot?.today || isoDay(new Date())
   const [data, setData] = useState<RoadmapData | null>(null)
   const [unsupported, setUnsupported] = useState(false)
-  const [newEpic, setNewEpic] = useState(false)
+  const [newEpic, setNewEpic] = useState<false | { project?: number }>(false)
   const [dating, setDating] = useState<EpicPlan | null>(null)
 
   const set = (patch: Record<string, string | null>) => setSp(cur => {
@@ -140,7 +140,7 @@ export default function Roadmap() {
         <h1><Icon name="route" size={17} />Roadmap</h1>
         <span className="spacer" />
         {viewSwitch}
-        {canCreate && <button type="button" className="btn sm primary" onClick={() => setNewEpic(true)}><Icon name="plus" size={14} />{mobile ? 'Epic' : 'New epic'}</button>}
+        {canCreate && <button type="button" className="btn sm primary" onClick={() => setNewEpic({})}><Icon name="plus" size={14} />{mobile ? 'Epic' : 'New epic'}</button>}
       </div>
       {!(view === 'timeline' && show === 'projects') && filters}
       <div className="rm-body">
@@ -148,9 +148,9 @@ export default function Roadmap() {
           {!data ? <Loading /> : view === 'timeline' && show === 'projects' ? <ProjectTimeline head={showSwitch} />
             : view === 'timeline' ? <EpicTimeline epics={epics} today={d} selected={selected} onSelect={select} onSetDates={setDating} onSaved={load} head={showSwitch} />
             : view === 'table' ? <EpicTable epics={sortedRows} sort={sort} desc={desc} onSort={k => set(k === sort ? { desc: desc ? null : '1' } : { sort: k, desc: null })} selected={selected} onSelect={select} onSaved={load} />
-            : view === 'kanban' ? <EpicKanban epics={epics} by={(sp.get('by') as KanbanBy) || 'phase'} onBy={b => set({ by: b === 'phase' ? null : b })} selected={selected} onSelect={select} />
+            : view === 'kanban' ? <EpicKanban epics={epics} by={(sp.get('by') as KanbanBy) || 'phase'} onBy={b => set({ by: b === 'phase' ? null : b })} selected={selected} onSelect={select} onSaved={load} onNew={canCreate ? project => setNewEpic({ project }) : undefined} />
             : <ThisWeek epics={epics} today={d} period={period} start={from} onPeriod={p => set({ period: p === 'week' ? null : p, from: null })} onStart={x => set({ from: x === periodStart(d, period) ? null : x })} onSelect={select} />}
-          {data && !all.length && <div className="rm-note"><Icon name="epic" size={14} />No epics yet. An epic is a feature made of tickets, planned with a start date and a target launch date.{canCreate && <button type="button" className="btn sm" onClick={() => setNewEpic(true)}>New epic</button>}</div>}
+          {data && !all.length && <div className="rm-note"><Icon name="epic" size={14} />No epics yet. An epic is a feature made of tickets, planned with a start date and a target launch date.{canCreate && <button type="button" className="btn sm" onClick={() => setNewEpic({})}>New epic</button>}</div>}
         </div>
         {sel && data && !mobile && <aside className="rm-panel" aria-label={`Plan of ${sel.title}`}>
           <button type="button" className="btn ghost icon-only sm rm-panel-x" aria-label="Close" onClick={() => select(0)}><Icon name="x" size={15} /></button>
@@ -158,7 +158,7 @@ export default function Roadmap() {
         </aside>}
       </div>
       {sel && data && mobile && <Modal title={sel.title} onClose={() => select(0)}><EpicPlanBox plan={sel} today={d} openLink onChanged={load} /></Modal>}
-      {newEpic && <NewEpic onClose={() => setNewEpic(false)} onMade={id => { setNewEpic(false); load(); set({ epic: String(id) }) }} />}
+      {newEpic && <NewEpic project={newEpic.project} onClose={() => setNewEpic(false)} onMade={id => { setNewEpic(false); load(); set({ epic: String(id) }) }} />}
       {dating && <SetDates e={dating} today={today} onClose={() => setDating(null)} onSaved={() => { setDating(null); load() }} />}
     </div>
   )
@@ -191,15 +191,17 @@ function MultiFilter({ label, none, plural, options, value, onChange }: { label:
   )
 }
 
-function NewEpic({ onClose, onMade }: { onClose: () => void; onMade: (id: number) => void }) {
+function NewEpic({ project, onClose, onMade }: { project?: number; onClose: () => void; onMade: (id: number) => void }) {
   const app = useApp()
   const { toast } = useToast()
   const teams = app.teams.filter(t => app.canEdit(t.id) && !t.archived_at)
   const today = app.boot?.today || isoDay(new Date())
-  const [team, setTeam] = useState<number>(teams[0]?.id || 0)
+  // from a project's column: that project, in a team of it
+  const inProject = project ? app.project(project) : undefined
+  const [team, setTeam] = useState<number>(teams.find(t => inProject?.team_ids.includes(t.id))?.id || teams[0]?.id || 0)
   const [title, setTitle] = useState('')
   // Every epic has a project, a lead, Done when and both dates (ATH-976)
-  const [f, setF] = useState<EpicDraft>({ project_id: 0, assignee_id: app.user?.id || 0, done_when: '', start_date: today, launch_date: '' })
+  const [f, setF] = useState<EpicDraft>({ project_id: inProject && teams.some(t => inProject.team_ids.includes(t.id)) ? inProject.id : 0, assignee_id: app.user?.id || 0, done_when: '', start_date: today, launch_date: '' })
   const [busy, setBusy] = useState(false)
   const missing = epicMissing(f, openProjects(app.projects, team).length > 0)
   const bad = !!f.start_date && !!f.launch_date && f.launch_date < f.start_date
