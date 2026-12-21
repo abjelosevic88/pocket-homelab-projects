@@ -120,19 +120,6 @@ func (s *Store) SetTestStepsWaiting(ctx context.Context, issueID int64, draftID 
 	return err
 }
 
-// NoteTestStepsFailure records a try that never started (Pocket AI could not
-// be reached): the text from before stays, the error shows.
-func (s *Store) NoteTestStepsFailure(ctx context.Context, issueID int64, asked *int64, auto bool, why string) error {
-	tries := 0
-	if auto {
-		tries = 1
-	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO test_steps (issue_id, state, error, asked_by, started_at, auto, tries) VALUES (?, 'failed', ?, ?, ?, ?, ?)
-		ON CONFLICT(issue_id) DO UPDATE SET state = 'failed', error = excluded.error, asked_by = excluded.asked_by, started_at = excluded.started_at,
-		auto = excluded.auto, tries = tries + excluded.tries WHERE test_steps.state != 'writing'`, issueID, why, ptrArg(asked), Now(), boolInt(auto), tries)
-	return err
-}
-
 // WritingTestSteps lists the writings under way (all issues).
 func (s *Store) WritingTestSteps(ctx context.Context) ([]TestSteps, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+testStepsCols+` FROM test_steps WHERE state = 'writing' ORDER BY started_at`)
@@ -230,34 +217,9 @@ func (s *Store) SaveTeamTestSteps(ctx context.Context, teamID int64, t TeamTestS
 	return err
 }
 
-// TeamsWritingTestSteps lists the teams whose test steps are written by themselves.
-func (s *Store) TeamsWritingTestSteps(ctx context.Context) ([]int64, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT team_id FROM team_test_steps WHERE auto = 1 AND auto_by IS NOT NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
 // SetTestStepsDraft notes the conversation in Pocket AI that writes an
 // issue's steps (the writing was claimed with StartTestSteps before).
 func (s *Store) SetTestStepsDraft(ctx context.Context, issueID int64, draftID string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE test_steps SET draft_id = ? WHERE issue_id = ? AND state = 'writing'`, draftID, issueID)
 	return err
-}
-
-// TeamTestStepsWriting counts the team's writings under way.
-func (s *Store) TeamTestStepsWriting(ctx context.Context, teamID int64) int {
-	var n int
-	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM test_steps ts JOIN issues i ON i.id = ts.issue_id WHERE i.team_id = ? AND ts.state = 'writing'`, teamID).Scan(&n)
-	return n
 }

@@ -24,10 +24,11 @@ import (
 // issue sees it, also on the testers' list on Releases). A person can correct
 // the text or write it by hand, and ask for a new one with a note.
 //
-// A team can let them be written by themselves when an issue goes to its user
-// testers (off by default). They are then written as the person who switched
-// that on, who also lends their Pocket AI to teammates without one of their
-// own when those ask for steps.
+// They are only ever written when a person asks, with that person's own
+// Pocket AI. A subscription (Claude, ChatGPT) is for its owner's own use, so
+// steps are never written by themselves, nor with a teammate's Pocket AI for
+// someone whose own isn't set up (until 0.73.3 both could happen: a team could
+// let them be written as whoever switched that on).
 
 func init() {
 	extraRoutes = append(extraRoutes, func(s *Server, r chi.Router) {
@@ -45,9 +46,6 @@ const (
 	testStepsPoll    = 8 * time.Second  // how often a writing is asked for (Server.stepsPoll; tests ask faster)
 	testStepsFor     = 45 * time.Minute // a writing that takes longer is given up
 	testStepsWait    = 5 * time.Minute  // a writing that started by itself and waits for an OK longer is given up
-	testStepsAtOnce  = 2                // writings a team has under way by themselves
-	testStepsRetry   = 30 * time.Minute // a failed try that started by itself waits this long
-	testStepsTries   = 3                // tries by themselves per issue
 	testStepsNoteMax = 2000
 )
 
@@ -150,7 +148,7 @@ func (s *Server) handleWriteTestSteps(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "keep the note under 2,000 characters")
 		return
 	}
-	if err := s.writeTestSteps(ctx, is, me(r), note, false); err != nil {
+	if err := s.writeTestSteps(ctx, is, me(r), note); err != nil {
 		var se stepsError
 		if errors.As(err, &se) {
 			writeErr(w, se.status, se.msg)
@@ -207,9 +205,9 @@ func (s *Server) handleTeamTestSteps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.teamTestStepsOut(r.Context(), t.ID))
 }
 
-// handlePutTeamTestSteps: a team admin switches the writing by itself and
-// says what every test needs to know. Whoever switches it on is the person
-// the steps are written as.
+// handlePutTeamTestSteps: a team admin says what every test needs to know.
+// The writing by itself can only be switched off (it ran on one person's
+// subscription for everyone's issues).
 func (s *Server) handlePutTeamTestSteps(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Auto  *bool   `json:"auto"`
@@ -235,18 +233,11 @@ func (s *Server) handlePutTeamTestSteps(w http.ResponseWriter, r *http.Request) 
 		st.Guide = g
 	}
 	if in.Auto != nil {
-		if *in.Auto && (!st.Auto || st.AutoBy == nil) {
-			u := userFrom(ctx)
-			if _, _, err := s.testStepsSetup(ctx, t.ID, nil, u); err != nil {
-				writeErr(w, http.StatusBadRequest, "The steps would be written with your Pocket AI, and that doesn't work yet: "+err.Error())
-				return
-			}
-			st.AutoBy = ptr(u.ID)
+		if *in.Auto {
+			writeErr(w, http.StatusBadRequest, "Test steps are no longer written by themselves: they would run on one person's Pocket AI subscription for the whole team, and a subscription is for its owner's own use. Everyone writes them with their own Pocket AI.")
+			return
 		}
-		if !*in.Auto {
-			st.AutoBy = nil
-		}
-		st.Auto = *in.Auto
+		st.Auto, st.AutoBy = false, nil
 	}
 	if err := s.store.SaveTeamTestSteps(ctx, t.ID, st); err != nil {
 		s.fail(w, err, "test steps settings")
@@ -273,7 +264,7 @@ func (s *Server) testStepsSetup(ctx context.Context, teamID int64, projectID *in
 		return nil, "", errors.New("the person is gone")
 	}
 	if !s.accessFor(ctx, u.ID).can(teamID, needWrite) {
-		return nil, "", errors.New("they may not change this team's issues")
+		return nil, "", errors.New("you may not change this team's issues")
 	}
 	tai, own, err := s.aiFor(ctx, teamID, u.ID)
 	if err != nil {
@@ -281,7 +272,7 @@ func (s *Server) testStepsSetup(ctx context.Context, teamID int64, projectID *in
 	}
 	cwd := s.codeCwd(ctx, tai, own, projectID)
 	if cwd == "" {
-		return nil, "", errors.New("the team has no code folder yet (Team settings → Pocket AI)")
+		return nil, "", errors.New("you have no code folder for this team yet")
 	}
 	if _, err := s.siblingFor(ctx, u, aiApp); err != nil {
 		return nil, "", fmt.Errorf("Pocket AI is not connected: %w", err)
@@ -289,59 +280,21 @@ func (s *Server) testStepsSetup(ctx context.Context, teamID int64, projectID *in
 	return tai, cwd, nil
 }
 
-// testStepsRunner picks whose Pocket AI writes an issue's steps: the person
-// asking when theirs is set up, else the person the team's steps are written
-// as (Team settings → Releases). by 0 = by itself: only the latter.
-func (s *Server) testStepsRunner(ctx context.Context, is *store.Issue, by int64) (*store.User, *store.TeamAI, string, error) {
-	var first error
-	try := func(uid int64) (*store.User, *store.TeamAI, string, bool) {
-		u, err := s.store.GetUser(ctx, uid)
-		if err != nil {
-			return nil, nil, "", false
-		}
-		tai, cwd, err := s.testStepsSetup(ctx, is.TeamID, is.ProjectID, u)
-		if err != nil {
-			if first == nil {
-				first = err
-			}
-			return nil, nil, "", false
-		}
-		return u, tai, cwd, true
-	}
-	if by != 0 {
-		if u, tai, cwd, ok := try(by); ok {
-			return u, tai, cwd, nil
-		}
-	}
-	if st := s.store.GetTeamTestSteps(ctx, is.TeamID); st.Auto && st.AutoBy != nil && *st.AutoBy != by {
-		if u, tai, cwd, ok := try(*st.AutoBy); ok {
-			return u, tai, cwd, nil
-		}
-	}
-	if first == nil {
-		first = errors.New("nobody's Pocket AI is set up for it")
-	}
-	return nil, nil, "", first
-}
-
-// writeTestSteps starts the writing of an issue's steps. by: who asked (0 =
-// by itself).
-func (s *Server) writeTestSteps(ctx context.Context, is *store.Issue, by int64, note string, auto bool) error {
+// writeTestSteps starts the writing of an issue's steps with the Pocket AI
+// of the person who asked (by), never anyone else's.
+func (s *Server) writeTestSteps(ctx context.Context, is *store.Issue, by int64, note string) error {
 	if is.DeletedAt != nil {
 		return stepsError{http.StatusBadRequest, "the issue is in the trash"}
 	}
-	asked := (*int64)(nil)
-	if by != 0 {
-		asked = &by
-	}
-	u, tai, cwd, err := s.testStepsRunner(ctx, is, by)
+	u, err := s.store.GetUser(ctx, by)
 	if err != nil {
-		if auto {
-			_ = s.store.NoteTestStepsFailure(ctx, is.ID, asked, true, clip(err.Error(), 400))
-		}
-		return stepsError{http.StatusBadRequest, "Pocket AI can't write the steps: " + err.Error() + ". Write them by hand, or ask a teammate whose Pocket AI is set up for this team."}
+		return err
 	}
-	won, err := s.store.StartTestSteps(ctx, &store.TestSteps{IssueID: is.ID, RunAs: &u.ID, AskedBy: asked, Auto: auto, Note: note})
+	tai, cwd, err := s.testStepsSetup(ctx, is.TeamID, is.ProjectID, u)
+	if err != nil {
+		return stepsError{http.StatusBadRequest, "Your Pocket AI can't write the steps: " + err.Error() + ". Set up your own Pocket AI for this team (Team settings → Pocket AI → Just for you), or write them by hand."}
+	}
+	won, err := s.store.StartTestSteps(ctx, &store.TestSteps{IssueID: is.ID, RunAs: &u.ID, AskedBy: &by, Note: note})
 	if err != nil {
 		return err
 	}
@@ -402,7 +355,7 @@ func (s *Server) writeTestSteps(ctx context.Context, is *store.Issue, by int64, 
 	_ = s.store.SetTestStepsWaiting(ctx, is.ID, draft.ID, false, draft.URL)
 	// among that person's conversations of the issue, as what it is
 	_ = s.store.SaveThread(ctx, &store.IssueThread{IssueID: is.ID, UserID: u.ID, DraftID: draft.ID, Action: "Test steps", Cwd: shortCwd(cwd), URL: draft.URL, State: draft.Status})
-	s.log.Info("test steps: writing", "issue", is.Identifier, "as", u.ID, "auto", auto, "mode", mode)
+	s.log.Info("test steps: writing", "issue", is.Identifier, "as", u.ID, "mode", mode)
 	s.watchTestSteps(is.ID)
 	return nil
 }
@@ -884,97 +837,6 @@ func (s *Server) resumeTestSteps(ctx context.Context) {
 	for _, t := range list {
 		s.watchTestSteps(t.IssueID)
 	}
-}
-
-// ---------- by themselves ----------
-
-// testStepsJob runs every minute: for the teams that switched it on, it has
-// the steps written of the issues that wait for a user test and have none.
-// Two at a time per team; a try that failed waits half an hour, three tries
-// at most.
-func (s *Server) testStepsJob(ctx context.Context, now time.Time) {
-	teams, err := s.store.TeamsWritingTestSteps(ctx)
-	if err != nil {
-		return
-	}
-	for _, teamID := range teams {
-		st := s.releaseSettingsOf(ctx, teamID)
-		if !st.Enabled || !st.userTesting() {
-			continue
-		}
-		room := testStepsAtOnce - s.store.TeamTestStepsWriting(ctx, teamID)
-		if room <= 0 {
-			continue
-		}
-		for _, id := range s.testStepsWanted(ctx, teamID, st, now) {
-			if room == 0 {
-				break
-			}
-			is, err := s.store.GetIssue(ctx, id, 0)
-			if err != nil || is.DeletedAt != nil {
-				continue
-			}
-			if err := s.writeTestSteps(ctx, is, 0, "", true); err != nil {
-				s.log.Info("test steps: not written by itself", "issue", is.Identifier, "why", err.Error())
-				continue
-			}
-			room--
-		}
-	}
-}
-
-// testStepsWanted lists the team's issues that should get steps by
-// themselves now, the longest waiting first: those waiting for a user test
-// (or a done part of one that does), without steps, and not tried lately.
-func (s *Server) testStepsWanted(ctx context.Context, teamID int64, st releaseSettings, now time.Time) []int64 {
-	rows, err := s.shipRows(ctx, teamID, 0)
-	if err != nil {
-		return nil
-	}
-	type cand struct {
-		id    int64
-		since string
-	}
-	var list []cand
-	for _, x := range rows {
-		if x.isEpic || x.SubTotal > 0 {
-			continue // tested through its parts: they get the steps
-		}
-		ti := s.testInfo(st, x)
-		if ti == nil && x.ParentID != nil && x.StateType == "completed" && x.UserTestedAt == nil {
-			ti = s.testInfo(st, rows[*x.ParentID]) // a done part of an issue the testers have
-		}
-		if ti != nil {
-			list = append(list, cand{x.ID, ti.Since})
-		}
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].since != list[j].since {
-			return list[i].since < list[j].since
-		}
-		return list[i].id < list[j].id
-	})
-	ids := make([]int64, len(list))
-	for i, c := range list {
-		ids[i] = c.id
-	}
-	have, err := s.store.TestStepsOf(ctx, ids)
-	if err != nil {
-		return nil
-	}
-	var out []int64
-	for _, id := range ids {
-		b, ok := have[id]
-		switch {
-		case !ok:
-			out = append(out, id)
-		case b.State == "failed" && b.Tries < testStepsTries:
-			if at := store.ParseTime(b.StartedAt); at.IsZero() || now.Sub(at) >= testStepsRetry {
-				out = append(out, id)
-			}
-		}
-	}
-	return out
 }
 
 // fillTestSteps says on each Releases row where its steps stand.

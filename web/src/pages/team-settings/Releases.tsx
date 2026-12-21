@@ -178,27 +178,22 @@ function Clients({ teamKey, admin, canWrite }: { teamKey: string; admin: boolean
   )
 }
 
-/** Test steps: Pocket AI writes each issue's "How to test" when it goes to
- *  the user testers, and what every test needs to know. */
+/** Test steps: what every test needs to know. Each person writes an issue's
+ *  "How to test" with their own Pocket AI; nothing is written by itself. */
 function TestStepsSettings({ teamKey, admin, testers }: { teamKey: string; admin: boolean; testers: string[] }) {
   const { toast } = useToast()
   const data = useAsync(() => getTeamTestSteps(teamKey), [teamKey])
   const [guide, setGuide] = useState<string | null>(null)
   if (data.error || !data.data) return null // an older connected instance has no test steps
   const st = data.data
-  const save = async (body: { auto?: boolean; guide?: string }, ok: string) => {
+  const save = async (body: { guide?: string }, ok: string) => {
     try { data.setData(await putTeamTestSteps(teamKey, body)); toast(ok) } catch (e) { toast(errMsg(e), 'err') }
   }
   const who = testers.length ? testers.join(' and ') : 'the testers'
   const guideValue = guide ?? st.guide
   return (
-    <Section title="Test steps" sub={`Every issue can carry a “How to test”: where to go, what to do and what you should see, in plain words, so ${who} don’t have to work it out from the ticket. Pocket AI writes it from the ticket, its pull requests and the screens they change; anyone on the team can correct it.`}>
+    <Section title="Test steps" sub={`Every issue can carry a “How to test”: where to go, what to do and what you should see, in plain words, so ${who} don’t have to work it out from the ticket. Whoever asks for it has it written by their own Pocket AI (Pocket AI → Just for you) from the ticket, its pull requests and the screens they change; anyone on the team can correct it or write it by hand.`}>
       <div className="stack">
-        <label className="row"><Switch label="Write test steps by themselves" checked={st.auto} disabled={!admin}
-          onChange={v => save({ auto: v }, v ? 'Test steps are written when an issue goes to the user testers' : 'Test steps are written only when someone asks')} />
-          <span>Write them when an issue goes to the user testers <span className="muted small">({st.auto && st.auto_by_name
-            ? `with ${st.auto_by_name}’s Pocket AI, two at a time; teammates without a Pocket AI of their own can ask for steps through it too`
-            : 'engineer tested or handed over; they are written with the Pocket AI of whoever switches this on, in the team’s code folder'})</span></span></label>
         <Field label="For every test" help="What a tester needs for any ticket: where the app to test is, which account to use, where a feature flag is on. Pocket AI puts it under “Before you start”.">
           <textarea value={guideValue} onChange={e => setGuide(e.target.value)} rows={4} maxLength={4000} disabled={!admin}
             placeholder={'Test on https://dev.example.com (the development environment), signed in with your own account.\nNew features are behind a flag: they are on there, not in production.'} />

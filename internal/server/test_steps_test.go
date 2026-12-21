@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -200,7 +199,7 @@ func TestTestSteps(t *testing.T) {
 	// nobody's Pocket AI is set up: a clear refusal, nothing kept
 	var e struct{ Error string }
 	marie.do("POST", "/api/v1/issues/WEB-1/test-steps/write", map[string]any{}, 400, &e)
-	if !strings.Contains(e.Error, "Write them by hand") {
+	if !strings.Contains(e.Error, "write them by hand") {
 		t.Errorf("refusal: %q", e.Error)
 	}
 	var out stepsOut
@@ -292,16 +291,15 @@ func TestTestSteps(t *testing.T) {
 		t.Errorf("no Activity entry: %+v", d.History)
 	}
 
-	// Marie has no Pocket AI: without the team's switch she can't ask…
-	marie.do("POST", "/api/v1/issues/WEB-1/test-steps/write", map[string]any{}, 400, nil)
-	// …a member can't switch it on, an admin does, and then it runs as him
-	marie.do("PUT", "/api/v1/teams/WEB/test-steps", map[string]any{"auto": true}, 403, nil)
-	var set teamTestStepsOut
-	alex.do("PUT", "/api/v1/teams/WEB/test-steps", map[string]any{"auto": true}, 200, &set)
-	if !set.Auto || set.AutoBy == nil || *set.AutoBy != alex.user.ID || set.AutoByName != "Alex" || set.Guide == "" {
-		t.Fatalf("settings: %+v", set)
+	// Marie has no Pocket AI of her own: she can't ask, and Alex's isn't lent to her
+	marie.do("POST", "/api/v1/issues/WEB-1/test-steps/write", map[string]any{}, 400, &e)
+	if !strings.Contains(e.Error, "Set up your own Pocket AI") || strings.Contains(e.Error, "teammate") {
+		t.Errorf("refusal for Marie: %q", e.Error)
 	}
-	marie.do("POST", "/api/v1/issues/WEB-1/test-steps/write", map[string]any{"note": "Shorter please"}, 202, &out)
+	if n := len(ai.asked()); n != 1 {
+		t.Fatalf("Marie's ask started a writing on someone else's Pocket AI: %d", n)
+	}
+	alex.do("POST", "/api/v1/issues/WEB-1/test-steps/write", map[string]any{"note": "Shorter please"}, 202, &out)
 	if out.TestSteps.State != "writing" || out.TestSteps.Body != ts.Body {
 		t.Fatalf("a new writing must keep the steps there: %+v", out.TestSteps)
 	}
@@ -361,121 +359,41 @@ func TestTestSteps(t *testing.T) {
 	}
 }
 
-func TestTestStepsByThemselves(t *testing.T) {
+func TestTestStepsNeverByThemselves(t *testing.T) {
 	s, h := apiServer(t)
 	s.stepsPoll = 15 * time.Millisecond
-	ctx := context.Background()
 	alex := person(t, s, h, "alex@example.com", "Alex", "admin")
 	marie := person(t, s, h, "marie@example.com", "Marie", "member")
 	var team store.Team
 	alex.do("POST", "/api/v1/teams", map[string]any{"name": "Web", "key": "WEB", "preset": "software"}, 201, &team)
 	alex.do("POST", "/api/v1/teams/WEB/members", map[string]any{"user_id": marie.user.ID, "role": "member"}, 200, nil)
-	alex.do("PUT", "/api/v1/teams/WEB/releases/settings", map[string]any{"enabled": true, "repo": "acme/app", "testers": []int64{marie.user.ID}}, 200, nil)
-	if _, err := s.store.DB.Exec(`UPDATE team_releases SET since = '2000-01-01'`); err != nil {
-		t.Fatal(err)
-	}
-	var states []store.State
-	alex.do("GET", "/api/v1/teams/WEB/states", nil, 200, &states)
-	var done int64
-	for _, x := range states {
-		if x.Type == "completed" && done == 0 {
-			done = x.ID
-		}
-	}
-	for _, title := range []string{"One", "Two", "Three", "Not done", "Not tested"} {
-		body := map[string]any{"team_id": team.ID, "title": title}
-		if title != "Not done" {
-			body["state_id"] = done
-		}
-		alex.do("POST", "/api/v1/issues", body, 201, nil)
-	}
-	for _, id := range []string{"WEB-1", "WEB-2", "WEB-3"} {
-		alex.do("PUT", "/api/v1/issues/"+id+"/release", map[string]any{"tested": true}, 200, nil)
-	}
-	alex.do("PUT", "/api/v1/issues/WEB-4/release", map[string]any{"handed_over": true}, 200, nil) // handed over, not built: nothing to test
-
-	// switching it on needs a Pocket AI that works for the team
-	var e struct{ Error string }
-	alex.do("PUT", "/api/v1/teams/WEB/test-steps", map[string]any{"auto": true}, 400, &e)
-	if !strings.Contains(e.Error, "with your Pocket AI") {
-		t.Errorf("switch on without Pocket AI: %q", e.Error)
-	}
-	now := time.Now()
-	s.testStepsJob(ctx, now) // off: nothing
+	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": team.ID, "title": "One"}, 201, nil)
 	ai := newStepsAI(t)
 	connectAI(t, s, alex.user.ID, ai.srv.URL)
 	alex.do("PUT", "/api/v1/teams/WEB/ai", map[string]any{"cwd": "/work/web"}, 200, nil)
-	s.testStepsJob(ctx, now)
+
+	// it can't be switched on any more, only off; the note for every test stays
+	var e struct{ Error string }
+	alex.do("PUT", "/api/v1/teams/WEB/test-steps", map[string]any{"auto": true}, 400, &e)
+	if !strings.Contains(e.Error, "no longer written by themselves") {
+		t.Errorf("switch on: %q", e.Error)
+	}
+	var set teamTestStepsOut
+	alex.do("PUT", "/api/v1/teams/WEB/test-steps", map[string]any{"auto": false, "guide": "Test on dev"}, 200, &set)
+	if set.Auto || set.AutoBy != nil || set.Guide != "Test on dev" {
+		t.Errorf("settings: %+v", set)
+	}
+
+	// a team switched on before 0.73.3 lends nobody's Pocket AI: Marie, without
+	// her own, is refused, and nothing runs on Alex's
+	if _, err := s.store.DB.Exec(`UPDATE team_test_steps SET auto = 1, auto_by = ?`, alex.user.ID); err != nil {
+		t.Fatal(err)
+	}
+	marie.do("POST", "/api/v1/issues/WEB-1/test-steps/write", map[string]any{}, 400, &e)
+	if !strings.Contains(e.Error, "Set up your own Pocket AI") {
+		t.Errorf("refusal: %q", e.Error)
+	}
 	if n := len(ai.asked()); n != 0 {
-		t.Fatalf("written while switched off: %d", n)
-	}
-	alex.do("PUT", "/api/v1/teams/WEB/test-steps", map[string]any{"auto": true}, 200, nil)
-
-	// two at a time, the issues that wait for a user test only
-	s.testStepsJob(ctx, now)
-	s.testStepsJob(ctx, now)
-	asked := ai.asked()
-	if len(asked) != testStepsAtOnce {
-		t.Fatalf("started: %d, want %d", len(asked), testStepsAtOnce)
-	}
-	refs := map[string]bool{}
-	for _, a := range asked {
-		refs[a["ref"].(string)] = true
-	}
-	if refs["WEB-4"] || refs["WEB-5"] {
-		t.Fatalf("wrote steps for issues the testers don't have: %v", refs)
-	}
-	var view struct {
-		ToTest []shipRow `json:"to_test"`
-	}
-	marie.do("GET", "/api/v1/teams/WEB/releases", nil, 200, &view)
-	writing := 0
-	for _, x := range view.ToTest {
-		if x.TestSteps == "writing" {
-			writing++
-		}
-	}
-	if writing != 2 {
-		t.Errorf("rows that say writing: %d of %d", writing, len(view.ToTest))
-	}
-
-	// one is written: its conversation goes (nobody asked for it), the next starts
-	ai.say("d1", stepsAnswer{Status: "idle", Answer: "## How to test it\n\n**Steps**\n1. Open it → it works"})
-	waitFor(t, "the first steps", func() bool { return len(ai.gone()) == 1 })
-	if ai.gone()[0] != "d1" {
-		t.Errorf("deleted: %v", ai.gone())
-	}
-	s.testStepsJob(ctx, now)
-	if n := len(ai.asked()); n != 3 {
-		t.Fatalf("after one finished: %d started", n)
-	}
-	// the second fails: not tried again at once, tried again half an hour later, three times at most
-	ai.say("d2", stepsAnswer{Status: "error"})
-	ai.say("d3", stepsAnswer{Status: "idle", Answer: "## How to test it\n\n**Steps**\n1. Open it → it works"})
-	waitFor(t, "the others to end", func() bool { return s.store.TeamTestStepsWriting(ctx, team.ID) == 0 })
-	s.testStepsJob(ctx, now)
-	if n := len(ai.asked()); n != 3 {
-		t.Fatalf("a failed one was tried again at once: %d", n)
-	}
-	for try := 2; try <= testStepsTries; try++ {
-		s.testStepsJob(ctx, now.Add(time.Duration(try)*testStepsRetry+time.Minute))
-		if n := len(ai.asked()); n != 2+try {
-			t.Fatalf("try %d: %d started", try, n)
-		}
-		ai.say(fmt.Sprintf("d%d", 2+try), stepsAnswer{Status: "error"})
-		waitFor(t, "the try to end", func() bool { return s.store.TeamTestStepsWriting(ctx, team.ID) == 0 })
-	}
-	s.testStepsJob(ctx, now.Add(24*time.Hour))
-	if n := len(ai.asked()); n != 2+testStepsTries {
-		t.Fatalf("tried more than %d times: %d started", testStepsTries, n)
-	}
-	// the rows say where each stands
-	marie.do("GET", "/api/v1/teams/WEB/releases", nil, 200, &view)
-	states2 := map[string]int{}
-	for _, x := range view.ToTest {
-		states2[x.TestSteps]++
-	}
-	if states2["ready"] != 2 || states2["failed"] != 1 {
-		t.Errorf("rows: %v", states2)
+		t.Fatalf("written with Alex's Pocket AI for Marie: %d", n)
 	}
 }
