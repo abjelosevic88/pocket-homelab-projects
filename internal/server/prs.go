@@ -306,20 +306,11 @@ func (s *Server) checkPRs(ctx context.Context, teamID, issueID int64) (checked, 
 		if b, _ := meta["branch"].(string); b == "" && head != "" {
 			meta["branch"], noBranch = head, true // pasted links and adopted PRs come without one
 		}
-		// its head commit: a new one means new commits (the UI test may run by
-		// itself, ui_test_auto.go). The first one seen counts as "opened" only
-		// for a pull request attached just now, not for every old one.
+		// its head commit: a new one means new commits
 		known, _ := meta["head_sha"].(string)
 		newHead := sha != "" && sha != known
 		if newHead {
 			meta["head_sha"] = sha
-		}
-		opened := newHead && (known != "" || time.Since(store.ParseTime(p.CreatedAt)) < 30*time.Minute)
-		ready := p.State == "draft" && sha != "" // a draft that became ready for review
-		if branch, _ := meta["branch"].(string); state == "open" && branch != "" && (opened || ready) {
-			if is, err := s.store.GetIssue(ctx, *p.IssueID, 0); err == nil {
-				s.autoUITest(ctx, is, branch, sha)
-			}
 		}
 		if state == p.State {
 			if hadErr || noBranch || newHead {

@@ -541,8 +541,9 @@ func (s *Server) handleTeamUITests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.GetTeamUITests(r.Context(), t.ID))
 }
 
-// handlePutTeamUITests: a team admin switches the comment or the automatic
-// run. Whoever switches the automatic run on is the person it runs as.
+// handlePutTeamUITests: a team admin switches the comment. The automatic run
+// can only be switched off: it ran on one person's Pocket AI subscription for
+// every pull request of the team (gone in 0.73.4).
 func (s *Server) handlePutTeamUITests(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Comment *bool `json:"comment"`
@@ -562,13 +563,11 @@ func (s *Server) handlePutTeamUITests(w http.ResponseWriter, r *http.Request) {
 		st.Comment = *in.Comment
 	}
 	if in.Auto != nil {
-		if *in.Auto && (!st.Auto || st.AutoBy == nil) {
-			st.AutoBy = ptr(me(r))
+		if *in.Auto {
+			writeErr(w, http.StatusBadRequest, "UI tests no longer run by themselves: they would run on one person's Pocket AI subscription for the whole team, and a subscription is for its owner's own use. Start each UI test from the issue.")
+			return
 		}
-		if !*in.Auto {
-			st.AutoBy = nil
-		}
-		st.Auto = *in.Auto
+		st.Auto, st.AutoBy = false, nil
 	}
 	if err := s.store.SaveTeamUITests(r.Context(), t.ID, st); err != nil {
 		s.fail(w, err, "ui test settings")
