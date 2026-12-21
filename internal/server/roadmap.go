@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,10 +34,13 @@ type planInput struct {
 	DoneWhen    *string `json:"done_when"`
 	SignOff     string  `json:"sign_off"`      // the next step to sign off (build, ai_testing, handover, user_testing, launch)
 	UndoSignOff string  `json:"undo_sign_off"` // the last signed step to take back
+	// UserTesting false: the epic goes without user testing (no handover
+	// call, no user testers); Launch follows AI testing (ATH-975).
+	UserTesting *bool `json:"user_testing"`
 }
 
 func (p planInput) any() bool {
-	return p.StartDate != nil || p.LaunchDate != nil || p.DoneWhen != nil || p.SignOff != "" || p.UndoSignOff != ""
+	return p.StartDate != nil || p.LaunchDate != nil || p.DoneWhen != nil || p.SignOff != "" || p.UndoSignOff != "" || p.UserTesting != nil
 }
 
 var stepLabel = map[string]string{"build": "Build", "ai_testing": "AI testing", "handover": "Handover", "user_testing": "User testing", "launch": "Launch"}
@@ -48,7 +52,8 @@ type epicView struct {
 	LaunchDate   string                    `json:"launch_date"`
 	HandoverDate string                    `json:"handover_date"` // launch − test days
 	DoneWhen     string                    `json:"done_when"`
-	TestDays     int                       `json:"test_days"`
+	TestDays     int                       `json:"test_days"`    // 0 when it goes without user testing
+	UserTesting  bool                      `json:"user_testing"` // false: no handover, no user testing; Launch follows AI testing
 	SignOffs     map[string]*store.SignOff `json:"sign_offs"`
 	Phase        string                    `json:"phase"`         // build | ai_testing | handover | user_testing | launched
 	Stage        string                    `json:"stage"`         // no_dates | not_started | the phase
@@ -94,7 +99,10 @@ func viewEpic(e *store.RoadmapEpic, today string, loc *time.Location, testDays i
 		testDays = 7
 	}
 	p := e.Plan
-	v := &epicView{RoadmapEpic: e, StartDate: p.StartDate, LaunchDate: p.LaunchDate, DoneWhen: p.DoneWhen, TestDays: testDays, SignOffs: p.SignOffs, Testers: testers}
+	if p.NoUserTesting {
+		testDays = 0
+	}
+	v := &epicView{RoadmapEpic: e, StartDate: p.StartDate, LaunchDate: p.LaunchDate, DoneWhen: p.DoneWhen, TestDays: testDays, SignOffs: p.SignOffs, Testers: testers, UserTesting: !p.NoUserTesting}
 	if v.Testers == nil {
 		v.Testers = []int64{}
 	}
@@ -103,8 +111,10 @@ func viewEpic(e *store.RoadmapEpic, today string, loc *time.Location, testDays i
 	start, hasStart := dayOf(p.StartDate)
 	var handover time.Time
 	if hasLaunch {
-		handover = launch.AddDate(0, 0, -testDays)
-		v.HandoverDate = handover.Format("2006-01-02")
+		handover = launch.AddDate(0, 0, -testDays) // without user testing: build & AI testing run up to the launch
+		if v.UserTesting {
+			v.HandoverDate = handover.Format("2006-01-02")
+		}
 	}
 	signed := func(step string) bool { return p.SignOffs[step] != nil }
 	switch {
@@ -113,15 +123,19 @@ func viewEpic(e *store.RoadmapEpic, today string, loc *time.Location, testDays i
 	default:
 		// the step after the last one signed (a hand-over given on the
 		// Releases page may come before build and AI testing were signed)
-		v.Next = store.EpicSteps[0]
-		for i, step := range store.EpicSteps[:len(store.EpicSteps)-1] {
+		steps := p.Steps()
+		v.Next = steps[0]
+		for i, step := range steps[:len(steps)-1] {
 			if signed(step) {
-				v.Next = store.EpicSteps[i+1]
+				v.Next = steps[i+1]
 			}
 		}
 		v.Phase = v.Next
 		if v.Next == "launch" {
 			v.Phase, v.Ready = "user_testing", true
+			if !v.UserTesting {
+				v.Phase = "ai_testing"
+			}
 		}
 	}
 	v.Stage = v.Phase
@@ -137,7 +151,7 @@ func viewEpic(e *store.RoadmapEpic, today string, loc *time.Location, testDays i
 		switch {
 		case hasLaunch && launch.Before(now):
 			v.Risk = "late"
-		case hasLaunch && !signed("handover") && handover.Before(now):
+		case hasLaunch && v.UserTesting && !signed("handover") && handover.Before(now):
 			v.Risk = "handover_late"
 		case hasStart && hasLaunch && now.After(start) && handover.After(start) && total > 0:
 			expected := math.Min(1, now.Sub(start).Hours()/handover.Sub(start).Hours())
@@ -153,7 +167,7 @@ func viewEpic(e *store.RoadmapEpic, today string, loc *time.Location, testDays i
 			d := daysBetween(from, handover)
 			v.DaysLeft = &d
 		}
-		if so := p.SignOffs["handover"]; so != nil && !signed("user_testing") {
+		if so := p.SignOffs["handover"]; so != nil && v.UserTesting && !signed("user_testing") {
 			if h, ok := dayOf(localDay(so.At, loc)); ok {
 				v.TestingDay = daysBetween(h, now) + 1
 				v.TestingUntil = h.AddDate(0, 0, testDays-1).Format("2006-01-02")
@@ -359,6 +373,15 @@ func (s *Server) applyPlan(ctx context.Context, a *access, who actor, is *store.
 			rec("done_when", "", "")
 		}
 	}
+	if in.UserTesting != nil && *in.UserTesting == p.NoUserTesting {
+		if !*in.UserTesting && (p.SignOffs["handover"] != nil || p.SignOffs["user_testing"] != nil) {
+			return badRequest(is.Identifier + " is handed over to the user testers already: take the handover back first")
+		}
+		if err := s.store.SetEpicUserTesting(ctx, is.ID, *in.UserTesting); err != nil {
+			return err
+		}
+		rec("user_testing", strconv.FormatBool(!*in.UserTesting), strconv.FormatBool(*in.UserTesting))
+	}
 	launched := false
 	if in.UndoSignOff != "" || in.SignOff != "" {
 		v := s.epicViewOf(ctx, a, is)
@@ -368,7 +391,7 @@ func (s *Server) applyPlan(ctx context.Context, a *access, who actor, is *store.
 		if st := in.UndoSignOff; st != "" {
 			last := ""
 			for _, step := range store.EpicSteps {
-				if v.SignOffs[step] != nil {
+				if v.SignOffs[step] != nil && (v.UserTesting || (step != "handover" && step != "user_testing")) {
 					last = step
 				}
 			}
@@ -391,8 +414,11 @@ func (s *Server) applyPlan(ctx context.Context, a *access, who actor, is *store.
 			case v.Phase == "launched":
 				return badRequest(is.Identifier + " is launched already")
 			case st != v.Next:
-				if st == "launch" {
+				if st == "launch" && v.UserTesting {
 					return badRequest("no launch without the user testing sign-off")
+				}
+				if !v.UserTesting && (st == "handover" || st == "user_testing") {
+					return badRequest(is.Identifier + " goes without user testing: Launch follows AI testing")
 				}
 				return badRequest("next comes " + strings.ToLower(stepLabel[v.Next]) + ": the steps are signed off in order")
 			case st == "user_testing" && len(v.Testers) > 0 && !slices.Contains(v.Testers, a.uid):

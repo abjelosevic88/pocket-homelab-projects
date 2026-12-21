@@ -21,11 +21,12 @@ export default function HandOverDialog({ epics, testers, testDays, onClose, onHa
   const [busy, setBusy] = useState(false)
   const query = q.trim().toLowerCase()
   const { ready, handed, empty } = useMemo(() => {
-    const match = (e: EpicRef) => !query || `${e.identifier} ${e.title}`.toLowerCase().includes(query)
+    // epics without user testing have nothing to hand over
+    const match = (e: EpicRef) => !e.no_user_test && (!query || `${e.identifier} ${e.title}`.toLowerCase().includes(query))
     return {
       ready: epics.filter(e => !e.handed_over_at && (e.done || 0) > 0 && match(e)),
       handed: epics.filter(e => e.handed_over_at && match(e)),
-      empty: epics.filter(e => !e.handed_over_at && !(e.done || 0)).length,
+      empty: epics.filter(e => !e.no_user_test && !e.handed_over_at && !(e.done || 0)).length,
     }
   }, [epics, query])
   const chosen = epics.find(e => e.id === pick)

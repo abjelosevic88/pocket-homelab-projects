@@ -26,7 +26,7 @@ export function ReleaseBox({ issue, canEdit }: { issue: IssueDetail; canEdit: bo
     try { setData(await putIssueRelease(issue.id, body)); if (ok) toast(ok) } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
   const tested = !!x.tested_at, released = !!x.release_id, told = !!x.told_at
-  const userTesting = !!data.user_testing, userTested = !!x.user_tested_at
+  const userTesting = !!data.user_testing && !x.no_user_test, userTested = !!x.user_tested_at
   const testsDone = tested && (!userTesting || userTested)
   const tester = app.person(x.tested_by)
   const handed = !!x.handed_over_at

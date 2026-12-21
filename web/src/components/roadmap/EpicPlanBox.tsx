@@ -8,8 +8,8 @@ import { ago } from '../../lib/format'
 import { shortDate } from '../../lib/dates'
 import { Icon } from '../icons'
 import { PersonAvatar, ProjectMark, personName } from '../issue-bits'
-import { useToast } from '../ui'
-import { EpicPlan, RISK_LABEL, STAGE_COLOR, STAGE_LABEL, STEPS, STEP_DO, STEP_LABEL, STEP_WHO, Step, handoverOf, lastSigned, pct, planLines, savePlan, total } from '../../lib/roadmap'
+import { Switch, useToast } from '../ui'
+import { EpicPlan, RISK_LABEL, STAGE_COLOR, STAGE_LABEL, STEP_DO, STEP_LABEL, STEP_WHO, Step, handoverOf, lastSigned, pct, planLines, savePlan, stepsOf, testsWithUsers, total } from '../../lib/roadmap'
 
 export function PhaseChip({ e }: { e: Pick<EpicPlan, 'stage' | 'ready'> }) {
   const c = STAGE_COLOR[e.stage]
@@ -56,10 +56,14 @@ export function EpicPlanBox({ plan, today, onChanged, header, openLink }: { plan
     if (!v && e[k]) { toast(k === 'start_date' ? 'An epic always has a start date' : 'An epic always has a target launch date', 'err'); return }
     const other = k === 'start_date' ? e.launch_date : e.start_date
     if (v && other && (k === 'start_date' ? v > other : v < other)) { toast('The target launch date is before the start date', 'err'); return }
-    save({ [k]: v }, { [k]: e[k] }, k === 'launch_date' && v ? `Target launch ${shortDate(v)} · handover ${shortDate(handoverOf(v, e.test_days))}` : undefined)
+    save({ [k]: v }, { [k]: e[k] }, k === 'launch_date' && v ? `Target launch ${shortDate(v)}${testsWithUsers(e) ? ` · handover ${shortDate(handoverOf(v, e.test_days))}` : ''}` : undefined)
   }
   const sign = (s: Step) => save({ sign_off: s }, { undo_sign_off: s }, s === 'launch' ? `${e.identifier} is launched` : `${STEP_LABEL[s]} signed off`)
   const last = lastSigned(e)
+  const withUsers = testsWithUsers(e)
+  const handedOver = !!e.sign_offs.handover || !!e.sign_offs.user_testing
+  // ATH-975: an epic like "Clean up CI pipeline" needs no user testing
+  const setUserTesting = (on: boolean) => save({ user_testing: on }, { user_testing: !on }, on ? `${e.identifier} goes through user testing again` : `${e.identifier} goes without user testing: Launch follows AI testing`)
   const lines = planLines(e, today, d => shortDate(d))
 
   return (
@@ -96,13 +100,15 @@ export function EpicPlanBox({ plan, today, onChanged, header, openLink }: { plan
 
       <div className="ep-sec">
         <div className="ep-title">Dates</div>
-        <div className="ep-hint">You set two dates. Target handover is {e.test_days} days before the target launch date; everything before it is build &amp; AI testing rounds.</div>
+        <div className="ep-hint">{withUsers
+          ? <>You set two dates. Target handover is {e.test_days} days before the target launch date; everything before it is build &amp; AI testing rounds.</>
+          : <>You set two dates. No user testing for this epic: build &amp; AI testing rounds run up to the target launch date.</>}</div>
         <div className="ep-dates">
           <label>1 · Start date<input type="date" value={e.start_date} disabled={!can || busy} max={e.launch_date || undefined} onChange={ev => setDate('start_date', ev.target.value)} /></label>
           <label>2 · Target launch date<input type="date" value={e.launch_date} disabled={!can || busy} min={e.start_date || undefined} onChange={ev => setDate('launch_date', ev.target.value)} /></label>
         </div>
         {e.days_left !== null && e.phase !== 'launched' && <div className={`ep-left ${e.days_left < 0 ? 'late' : ''}`}>
-          {e.days_left >= 0 ? <><b>{e.days_left}</b> day{e.days_left === 1 ? '' : 's'} of build &amp; AI testing left until the handover</> : <>Handover overdue by <b>{-e.days_left}</b> day{e.days_left === -1 ? '' : 's'}</>}
+          {e.days_left >= 0 ? <><b>{e.days_left}</b> day{e.days_left === 1 ? '' : 's'} of build &amp; AI testing left until the {withUsers ? 'handover' : 'launch'}</> : <>{withUsers ? 'Handover' : 'Launch'} overdue by <b>{-e.days_left}</b> day{e.days_left === -1 ? '' : 's'}</>}
         </div>}
         {lines.length > 0 && <>
           <div className="ep-cap mt-m">PLAN, WORKED BACK FROM THE TARGET LAUNCH DATE</div>
@@ -118,10 +124,15 @@ export function EpicPlanBox({ plan, today, onChanged, header, openLink }: { plan
       </div>
 
       <div className="ep-sec">
-        <div className="ep-title">Testing flow</div>
-        <div className="ep-hint">Each step is signed off in order. {e.testers.length ? <>User testing is signed off by {e.testers.map(id => personName(app.person(id))).join(' or ')}.</> : <>Any member signs user testing off (set user testers in Team settings → Releases).</>} No launch without the user testing sign-off.</div>
+        <div className="ep-title row">Testing flow<span className="spacer" />
+          {e.user_testing !== undefined && <label className="row small muted ep-ut" style={{ gap: 8, fontWeight: 500 }}
+            title={handedOver && withUsers ? 'Handed over to the user testers already: take the handover back first' : 'Some epics need no user testing, e.g. Clean up CI pipeline'}>
+            <Switch size="sm" checked={withUsers} disabled={!can || busy || (withUsers && handedOver)} onChange={setUserTesting} />User testing</label>}
+        </div>
+        {!withUsers ? <div className="ep-hint">Each step is signed off in order. No user testing for this epic: no handover call, and Launch follows the AI testing sign-off. Its issues don't wait for the user testers on Releases.</div>
+        : <div className="ep-hint">Each step is signed off in order. {e.testers.length ? <>User testing is signed off by {e.testers.map(id => personName(app.person(id))).join(' or ')}.</> : <>Any member signs user testing off (set user testers in Team settings → Releases).</>} No launch without the user testing sign-off.</div>}
         <ol className="ep-steps">
-          {STEPS.map(s => {
+          {stepsOf(e).map(s => {
             const so = e.sign_offs[s]
             const isNext = e.next === s
             return <li key={s} className={so ? 'done' : isNext ? 'next' : ''}>

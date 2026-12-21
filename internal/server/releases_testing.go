@@ -54,7 +54,7 @@ var testNow = time.Now
 // with users, the engineer tested it or it was handed over to the testers (or
 // its epic was), no user tester did, users weren't told.
 func (s *Server) testInfo(st releaseSettings, x *shipRow) *testInfo {
-	if x == nil || !st.userTesting() || (x.TestedAt == nil && x.HandedOverAt == nil) || x.UserTestedAt != nil || x.ToldAt != nil || x.isEpic || (x.NoRelease && x.ReleaseID == nil) {
+	if x == nil || !st.userTesting() || (x.TestedAt == nil && x.HandedOverAt == nil) || x.UserTestedAt != nil || x.ToldAt != nil || x.isEpic || x.NoUserTest || (x.NoRelease && x.ReleaseID == nil) {
 		return nil
 	}
 	if x.TestedAt == nil && x.StateType != "completed" && x.SubTotal == 0 {
@@ -298,7 +298,8 @@ func (s *Server) teamEpicList(ctx context.Context, teamID int64) []map[string]an
 			AND csh.user_tested_at IS NULL AND csh.told_at IS NULL AND COALESCE(csh.no_release, 0) = 0),
 		(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id
 			WHERE c.epic_id = i.id AND c.deleted_at IS NULL AND c.is_epic = 0 AND cs.type NOT IN ('completed', 'canceled')),
-		(SELECT sh.handed_over_at FROM issue_ship sh WHERE sh.issue_id = i.id)
+		(SELECT sh.handed_over_at FROM issue_ship sh WHERE sh.issue_id = i.id),
+		EXISTS (SELECT 1 FROM epic_plans np WHERE np.issue_id = i.id AND np.no_user_testing = 1)
 		FROM issues i JOIN teams t ON t.id = i.team_id
 		WHERE i.team_id = ? AND i.is_epic = 1 AND i.deleted_at IS NULL ORDER BY i.number DESC`, teamID)
 	if err != nil {
@@ -310,8 +311,12 @@ func (s *Server) teamEpicList(ctx context.Context, teamID int64) []map[string]an
 		var ident, title string
 		var done, open int
 		var handed sql.NullString
-		if rows.Scan(&id, &ident, &title, &done, &open, &handed) == nil {
+		var noUser bool
+		if rows.Scan(&id, &ident, &title, &done, &open, &handed, &noUser) == nil {
 			m := map[string]any{"id": id, "identifier": ident, "title": title, "done": done, "open": open}
+			if noUser {
+				m["no_user_test"] = true // goes without user testing: nothing to hand over
+			}
 			if handed.Valid {
 				m["handed_over_at"] = handed.String
 			}

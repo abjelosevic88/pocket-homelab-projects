@@ -14,7 +14,7 @@ import { MarkdownEditor } from './MarkdownEditor'
 import { LabelPill, PersonAvatar, PriorityIcon, ProjectMark, StatusIcon, personName } from './issue-bits'
 import { PickerMenu, PropertyPicker, TeamMark, useItems, type Prop } from './pickers'
 import { type Anchor, Modal, Switch, rectOf, useToast } from './ui'
-import { EpicFields, epicMissing, joinAnd, openProjects } from './roadmap/EpicFields'
+import { EpicFields, epicMissing, joinAnd, openProjects, planBody } from './roadmap/EpicFields'
 import '../styles/roadmap.css'
 
 export interface IssueDefaults {
@@ -57,7 +57,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
     epic_id: defaults.epic_id ?? null, is_epic: !!defaults.is_epic,
   })
   // An epic's plan: every epic has Done when, a start and a target launch date (ATH-976)
-  const [plan, setPlan] = useState({ done_when: '', start_date: app.boot?.today || '', launch_date: '' })
+  const [plan, setPlan] = useState<{ done_when: string; start_date: string; launch_date: string; user_testing?: boolean }>({ done_when: '', start_date: app.boot?.today || '', launch_date: '' })
   // The team's default assignee (Team settings → General) fills an untouched assignee
   const teamDefaultAssignee = (): number | null => {
     const v = team?.default_assignee || 'creator'
@@ -128,7 +128,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
         assignee_id: d.assignee_id || 0, label_ids: d.label_ids, project_id: d.project_id || 0, milestone_id: d.milestone_id || 0, cycle_id: d.cycle_id || 0,
         due_date: d.due_date, estimate: d.estimate }
       if (defaults.parent_id) body.parent_id = defaults.parent_id
-      if (d.is_epic) Object.assign(body, { is_epic: true, done_when: plan.done_when.trim(), start_date: plan.start_date, launch_date: plan.launch_date })
+      if (d.is_epic) Object.assign(body, { is_epic: true, ...planBody({ ...plan, project_id: 0, assignee_id: 0 }) })
       else if (d.epic_id) body.epic_id = d.epic_id
       if (templateId) body.template_id = templateId
       const is = await api.post<Issue>(`${V1}/issues`, body)

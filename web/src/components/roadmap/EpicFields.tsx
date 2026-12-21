@@ -9,9 +9,12 @@ import { useApp } from '../../lib/app-context'
 import { handoverOf } from '../../lib/roadmap'
 import { ProjectMark, personName } from '../issue-bits'
 import { Select } from '../Select'
-import { Field } from '../ui'
+import { Field, Switch } from '../ui'
 
-export interface EpicDraft { project_id: number; assignee_id: number; done_when: string; start_date: string; launch_date: string }
+export interface EpicDraft { project_id: number; assignee_id: number; done_when: string; start_date: string; launch_date: string; /** false: no user testing (ATH-975) */ user_testing?: boolean }
+
+/** The draft's plan fields for the API (user_testing only when switched off). */
+export const planBody = (d: EpicDraft) => ({ done_when: d.done_when.trim(), start_date: d.start_date, launch_date: d.launch_date, ...(d.user_testing === false ? { user_testing: false } : {}) })
 
 /** The team's open projects: an epic picks one of them. */
 export function openProjects(projects: Project[], teamId: number): Project[] {
@@ -71,7 +74,11 @@ export function EpicFields({ teamId, value, onChange, people = true, testDays = 
       <div className="chips">
         {LENGTHS.map(([l, n]) => <button key={l} type="button" className="chip" onClick={() => onChange({ launch_date: addDays(v.start_date || today, n) })}>{l}</button>)}
       </div>
-      {v.launch_date && !bad && <p className="muted small">Target handover {shortDate(handoverOf(v.launch_date, testDays))}: the last {testDays} days before the launch are user testing.</p>}
+      <label className="row small" style={{ gap: 8 }} title="Some epics need no user testing, e.g. Clean up CI pipeline">
+        <Switch size="sm" checked={v.user_testing !== false} onChange={on => onChange({ user_testing: on })} />User testing
+        <span className="muted">{v.user_testing === false ? '· none: Launch follows AI testing' : `· the last ${testDays} days before the launch`}</span>
+      </label>
+      {v.launch_date && !bad && v.user_testing !== false && <p className="muted small">Target handover {shortDate(handoverOf(v.launch_date, testDays))}: the last {testDays} days before the launch are user testing.</p>}
       {bad && <p className="danger-text small">The target launch date is before the start date.</p>}
     </div>
   )

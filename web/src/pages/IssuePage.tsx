@@ -36,7 +36,7 @@ import { ReleaseBox } from '../components/issue/ReleaseBox'
 import { TestStepsSection } from '../components/issue/TestSteps'
 import { EpicPlanSection } from '../components/roadmap/EpicPlanSection'
 import { MakeEpicDialog } from '../components/roadmap/MakeEpicDialog'
-import type { EpicDraft } from '../components/roadmap/EpicFields'
+import { type EpicDraft, planBody } from '../components/roadmap/EpicFields'
 import '../styles/releases.css'
 import { CodeButton, CodeConversations, type CodePanel, sameConversation, CodePanelContext, CodeSide, type IssueCode, useIssueCode } from '../components/issue/CodeWithAI'
 import '../styles/issues.css'
@@ -208,7 +208,7 @@ export default function IssuePage() {
   const setEpic = async (on: boolean, f?: EpicDraft) => {
     try {
       const fresh = await patchIssue(d.id, on && f
-        ? { is_epic: true, project_id: f.project_id || 0, assignee_id: f.assignee_id || 0, done_when: f.done_when.trim(), start_date: f.start_date, launch_date: f.launch_date }
+        ? { is_epic: true, project_id: f.project_id || 0, assignee_id: f.assignee_id || 0, ...planBody(f) }
         : { is_epic: on })
       setEpicAsk(false)
       merge(fresh); load(); app.reload().catch(() => {})

@@ -34,11 +34,22 @@ type EpicPlan struct {
 	DoneWhen       string              `json:"done_when"`
 	SignOffs       map[string]*SignOff `json:"sign_offs"`
 	TestRemindedAt *string             `json:"-"`
+	// NoUserTesting: this epic goes without user testing (no handover call,
+	// no user testers): Launch follows AI testing.
+	NoUserTesting bool `json:"-"`
+}
+
+// Steps are the sign-offs this epic goes through, in order.
+func (p *EpicPlan) Steps() []string {
+	if !p.NoUserTesting {
+		return EpicSteps
+	}
+	return []string{"build", "ai_testing", "launch"}
 }
 
 const planCols = `p.start_date, p.launch_date, p.done_when, p.built_at, p.built_by, p.ai_tested_at, p.ai_tested_by,
 	p.handed_over_at, p.handed_over_by, p.user_tested_at, p.user_tested_by, p.launched_at, p.launched_by, p.test_reminded_at,
-	sh.handed_over_at, sh.handed_over_by`
+	sh.handed_over_at, sh.handed_over_by, COALESCE(p.no_user_testing, 0)`
 
 // planJoins: an epic's plan and its Releases row (the hand-over to the user
 // testers is one fact for both pages: given on either, it counts on both).
@@ -52,14 +63,15 @@ type planScan struct {
 	reminded            sql.NullString
 	shipAt              sql.NullString
 	shipBy              sql.NullInt64
+	noUser              bool
 }
 
 func (p *planScan) dest() []any {
-	return []any{&p.start, &p.launch, &p.done, &p.at[0], &p.by[0], &p.at[1], &p.by[1], &p.at[2], &p.by[2], &p.at[3], &p.by[3], &p.at[4], &p.by[4], &p.reminded, &p.shipAt, &p.shipBy}
+	return []any{&p.start, &p.launch, &p.done, &p.at[0], &p.by[0], &p.at[1], &p.by[1], &p.at[2], &p.by[2], &p.at[3], &p.by[3], &p.at[4], &p.by[4], &p.reminded, &p.shipAt, &p.shipBy, &p.noUser}
 }
 
 func (p *planScan) plan(id int64) *EpicPlan {
-	out := &EpicPlan{IssueID: id, StartDate: p.start.String, LaunchDate: p.launch.String, DoneWhen: p.done.String, SignOffs: map[string]*SignOff{}}
+	out := &EpicPlan{IssueID: id, StartDate: p.start.String, LaunchDate: p.launch.String, DoneWhen: p.done.String, SignOffs: map[string]*SignOff{}, NoUserTesting: p.noUser}
 	for i, step := range EpicSteps {
 		if p.at[i].Valid && p.at[i].String != "" {
 			out.SignOffs[step] = &SignOff{At: p.at[i].String, By: nullI64(p.by[i])}
@@ -68,7 +80,7 @@ func (p *planScan) plan(id int64) *EpicPlan {
 	if p.reminded.Valid {
 		out.TestRemindedAt = &p.reminded.String
 	}
-	if out.SignOffs["handover"] == nil && p.shipAt.Valid && p.shipAt.String != "" { // handed over on the Releases page
+	if out.SignOffs["handover"] == nil && !out.NoUserTesting && p.shipAt.Valid && p.shipAt.String != "" { // handed over on the Releases page
 		out.SignOffs["handover"] = &SignOff{At: p.shipAt.String, By: nullI64(p.shipBy)}
 	}
 	return out
@@ -92,6 +104,13 @@ func (s *Store) SaveEpicPlan(ctx context.Context, p *EpicPlan) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO epic_plans (issue_id, start_date, launch_date, done_when, updated_at) VALUES (?,?,?,?,?)
 		ON CONFLICT(issue_id) DO UPDATE SET start_date = excluded.start_date, launch_date = excluded.launch_date, done_when = excluded.done_when, updated_at = excluded.updated_at`,
 		p.IssueID, p.StartDate, p.LaunchDate, p.DoneWhen, Now())
+	return err
+}
+
+// SetEpicUserTesting turns an epic's user testing on or off.
+func (s *Store) SetEpicUserTesting(ctx context.Context, issueID int64, on bool) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO epic_plans (issue_id, no_user_testing, updated_at) VALUES (?,?,?)
+		ON CONFLICT(issue_id) DO UPDATE SET no_user_testing = excluded.no_user_testing, updated_at = excluded.updated_at`, issueID, !on, Now())
 	return err
 }
 

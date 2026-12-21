@@ -11,7 +11,7 @@ export function MakeEpicDialog({ issue: d, onClose, onMake }: { issue: IssueDeta
   const app = useApp()
   const today = app.boot?.today || ''
   const p = d.epic_plan
-  const [f, setF] = useState<EpicDraft>({ project_id: d.project_id || 0, assignee_id: d.assignee_id || 0, done_when: p?.done_when || '', start_date: p?.start_date || today, launch_date: p?.launch_date || '' })
+  const [f, setF] = useState<EpicDraft>({ project_id: d.project_id || 0, assignee_id: d.assignee_id || 0, done_when: p?.done_when || '', start_date: p?.start_date || today, launch_date: p?.launch_date || '', user_testing: p?.user_testing })
   const [busy, setBusy] = useState(false)
   const missing = epicMissing(f, openProjects(app.projects, d.team_id).length > 0)
   const bad = !!f.start_date && !!f.launch_date && f.launch_date < f.start_date
