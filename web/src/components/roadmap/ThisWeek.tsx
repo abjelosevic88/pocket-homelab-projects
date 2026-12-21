@@ -41,11 +41,11 @@ export function ThisWeek({ epics, today, period, start, onPeriod, onStart, onSel
     ...dated.filter(e => inP(e.launch_date)).map(e => ({ e, date: e.launch_date })),
   ].sort(byDate)
   const handovers: Item[] = [
-    ...(isCur ? dated.filter(e => live(e) && !e.sign_offs.handover && e.handover_date < from && e.launch_date >= from).map(e => ({ e, date: e.handover_date, overdue: true })) : []),
+    ...(isCur ? dated.filter(e => live(e) && !!e.handover_date && !e.sign_offs.handover && e.handover_date < from && e.launch_date >= from).map(e => ({ e, date: e.handover_date, overdue: true })) : []),
     ...dated.filter(e => inP(e.handover_date)).map(e => ({ e, date: e.handover_date })),
   ].sort(byDate)
   const starts: Item[] = epics.filter(e => inP(e.start_date)).map(e => ({ e, date: e.start_date })).sort(byDate)
-  const running: Item[] = dated.filter(e => live(e) && e.start_date && e.start_date < to && e.handover_date > from).map(e => ({ e, date: e.handover_date })).sort(byDate)
+  const running: Item[] = dated.filter(e => live(e) && e.start_date && e.start_date < to && (e.handover_date || e.launch_date) > from).map(e => ({ e, date: e.handover_date || e.launch_date })).sort(byDate)
 
   const label = period === 'month'
     ? `${isCur ? 'This month · ' : ''}${MON_LONG[parse(from).getMonth()]} ${parse(from).getFullYear()}`

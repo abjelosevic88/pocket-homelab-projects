@@ -23,7 +23,7 @@ import { ThisWeek, Period, periodStart } from '../components/roadmap/ThisWeek'
 import { EpicTable, SortKey, sortEpics } from '../components/roadmap/EpicTable'
 import { EpicKanban, KanbanBy } from '../components/roadmap/EpicKanban'
 import { EpicPlanBox } from '../components/roadmap/EpicPlanBox'
-import { EpicFields, type EpicDraft, epicMissing, joinAnd, openProjects } from '../components/roadmap/EpicFields'
+import { EpicFields, type EpicDraft, epicMissing, joinAnd, openProjects, planBody } from '../components/roadmap/EpicFields'
 
 type View = 'week' | 'timeline' | 'table' | 'kanban'
 const VIEW_KEY = 'pp-roadmap-view'
@@ -208,7 +208,7 @@ function NewEpic({ onClose, onMade }: { onClose: () => void; onMade: (id: number
     if (!ok || busy) return
     setBusy(true)
     try {
-      const is = await api.post<Issue>(`${V1}/issues`, { team_id: team, title: title.trim(), is_epic: true, project_id: f.project_id || 0, assignee_id: f.assignee_id || 0, start_date: f.start_date, launch_date: f.launch_date, done_when: f.done_when.trim() })
+      const is = await api.post<Issue>(`${V1}/issues`, { team_id: team, title: title.trim(), is_epic: true, project_id: f.project_id || 0, assignee_id: f.assignee_id || 0, ...planBody(f) })
       toast(<>Epic <b>{is.identifier}</b> is on the roadmap</>)
       app.reload().catch(() => {})
       onMade(is.id)

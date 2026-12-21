@@ -114,7 +114,7 @@ export function EpicTimeline({ epics, today, selected, onSelect, onSetDates, onS
       await savePlan(e.id, body)
       onSaved()
       const before = { start_date: e.start_date, launch_date: e.launch_date }
-      toast(<>{e.identifier}: {shortDate(s.start)} → launch {shortDate(s.end)} · handover {shortDate(handoverOf(s.end, e.test_days))}</>, 'ok', { label: 'Undo', duration: 6000, run: async () => { setOver(o => { const n = { ...o }; delete n[e.id]; return n }); await savePlan(e.id, before); onSaved() } })
+      toast(<>{e.identifier}: {shortDate(s.start)} → launch {shortDate(s.end)}{e.user_testing !== false && <> · handover {shortDate(handoverOf(s.end, e.test_days))}</>}</>, 'ok', { label: 'Undo', duration: 6000, run: async () => { setOver(o => { const n = { ...o }; delete n[e.id]; return n }); await savePlan(e.id, before); onSaved() } })
     } catch (err) { toast((err as Error).message, 'err') }
     setOver(o => { const n = { ...o }; delete n[e.id]; return n })
   }
@@ -189,7 +189,7 @@ export function EpicTimeline({ epics, today, selected, onSelect, onSetDates, onS
                     const s = span(e)
                     const left = X(s.start), width = Math.max(px, (diffDays(s.end, s.start) + 1) * px)
                     const h = handoverOf(s.end, e.test_days)
-                    const testW = Math.min(width, Math.max(0, (diffDays(s.end, h) + 1) * px))
+                    const testW = e.user_testing === false ? 0 : Math.min(width, Math.max(0, (diffDays(s.end, h) + 1) * px))
                     const buildW = width - testW
                     const dragging = drag?.id === e.id
                     const t = total(e)
@@ -205,7 +205,7 @@ export function EpicTimeline({ epics, today, selected, onSelect, onSetDates, onS
                         <div className="rm-track" style={{ width: W }}>
                           <div className={`rm-bar rm-ebar ${!e.start_date ? 'partial' : ''} ${dragging ? 'dragging' : ''} ${e.can_edit ? 'editable' : ''} ${e.risk ? 'late' : ''} ${selected === e.id ? 'sel' : ''}`}
                             style={{ left, width }} role="button" tabIndex={0} aria-label={`${e.title}: ${shortDate(s.start)} to ${shortDate(s.end)}`}
-                            title={`${e.identifier} ${e.title}\nBuild & AI testing: ${shortDate(s.start)} → ${shortDate(h)}\nUser testing: ${shortDate(h)} → ${shortDate(s.end)} (target launch)\n${e.done}/${t} tickets done · ${STAGE_LABEL[e.stage]}`}
+                            title={`${e.identifier} ${e.title}\nBuild & AI testing: ${shortDate(s.start)} → ${shortDate(h)}\n${e.user_testing === false ? `No user testing · target launch ${shortDate(s.end)}` : `User testing: ${shortDate(h)} → ${shortDate(s.end)} (target launch)`}\n${e.done}/${t} tickets done · ${STAGE_LABEL[e.stage]}`}
                             onPointerDown={down(e, 'move')} onClick={() => { if (!e.can_edit) onSelect(e.id) }} onKeyDown={ev => { if (ev.key === 'Enter') onSelect(e.id) }}>
                             <span className="rm-seg build" style={{ width: buildW }}><span className="rm-fill" style={{ width: `${pct(e.done, t)}%` }} /></span>
                             <span className={`rm-seg test ${buildW > 0 ? 'cut' : ''}`} style={{ width: testW }}>{testW >= 40 && <span className="rm-seg-tag">Test</span>}</span>
@@ -220,7 +220,7 @@ export function EpicTimeline({ epics, today, selected, onSelect, onSetDates, onS
                             <Icon name="flag" size={12} className="rm-flag" /><b>{shortDate(s.end)}</b>
                             {!inside && <span className="rm-end-title ellipsis">{e.title}</span>}
                           </span>
-                          {dragging && <span className="rm-drag-tip" style={{ left: left + width / 2 }}>{shortDate(s.start)} → launch {shortDate(s.end)} · handover {shortDate(h)}</span>}
+                          {dragging && <span className="rm-drag-tip" style={{ left: left + width / 2 }}>{shortDate(s.start)} → launch {shortDate(s.end)}{testW > 0 && ` · handover ${shortDate(h)}`}</span>}
                         </div>
                       </div>
                     )

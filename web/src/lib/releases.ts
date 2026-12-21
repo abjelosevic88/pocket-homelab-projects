@@ -7,6 +7,8 @@ export type Requested = '' | 'client' | 'internal'
 /** One issue on its way out. Roll-up: an issue with sub-issues is tested /
  *  released once all of them are (tested_from / released_from = 'sub-issues'). */
 export interface ShipRow {
+  /** it (or its epic) goes without user testing: the engineer's test is enough (ATH-975) */
+  no_user_test?: boolean
   id: number; identifier: string; title: string; state_id: number; state_type: string; state_name: string
   parent_id: number | null; assignee_id: number | null; project_id: number | null; project_name: string
   completed_at: string | null
@@ -65,7 +67,7 @@ export interface OpenFlagIssue {
 export interface TestInfo { since: string; day: number; days: number; due_by: string; soon: boolean; late: boolean; not_started?: boolean }
 
 /** An epic, with (on the Releases view) how many of its issues are done and not user tested, still open, and whether it is handed over. */
-export interface EpicRef { id: number; identifier: string; title: string; done?: number; open?: number; handed_over_at?: string }
+export interface EpicRef { id: number; identifier: string; title: string; done?: number; open?: number; handed_over_at?: string; /** goes without user testing (ATH-975) */ no_user_test?: boolean }
 
 export interface ReleaseInfo {
   id: number; repo: string; version: string; url: string; published_at: string; imported: boolean; note: string

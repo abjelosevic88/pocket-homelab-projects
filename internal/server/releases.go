@@ -565,6 +565,10 @@ type shipRow struct {
 	// Where its "How to test" stands (test_steps.go): ready | writing | failed, "" = none.
 	TestSteps string `json:"test_steps,omitempty"`
 
+	// NoUserTest: it (or its epic) goes without user testing (ATH-975):
+	// the engineer's test is enough, nothing waits for the user testers.
+	NoUserTest bool `json:"no_user_test,omitempty"`
+
 	isEpic   bool
 	ownRel   *int64
 	ownTest  *string
@@ -583,7 +587,20 @@ func (r *shipRow) released() bool   { return r.ReleaseID != nil }
 
 // testsDone: tested by the engineer and, when the team tests with users, by a user tester.
 func (r *shipRow) testsDone(st releaseSettings) bool {
-	return r.tested() && (!st.userTesting() || r.userTested())
+	return r.tested() && (!st.userTesting() || r.NoUserTest || r.userTested())
+}
+
+// noUserTestSQL: the row's issue (i, its epic e) goes without user testing:
+// it is such an epic, or in one, or a sub-issue of an issue in one.
+const noUserTestSQL = `EXISTS (SELECT 1 FROM epic_plans np WHERE np.no_user_testing = 1 AND np.issue_id IN (i.id, COALESCE(e.id, 0),
+		COALESCE((SELECT pi.epic_id FROM issues pi WHERE pi.id = i.parent_id), 0)))`
+
+// skipsUserTest: the issue goes without user testing (see noUserTestSQL).
+func (s *Server) skipsUserTest(ctx context.Context, issueID int64) bool {
+	var on bool
+	_ = s.store.DB.QueryRowContext(ctx, `SELECT `+noUserTestSQL+` FROM issues i
+		LEFT JOIN issues e ON e.id = i.epic_id AND e.team_id = i.team_id AND e.is_epic = 1 AND e.deleted_at IS NULL WHERE i.id = ?`, issueID).Scan(&on)
+	return on
 }
 
 // flagOff: its flag is off in every production environment (users can't see it).
@@ -652,7 +669,8 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		sh.user_tested_at, sh.user_tested_by, sh.test_reminded_at IS NOT NULL, COALESCE(sh.flag_mode, ''), COALESCE(sh.flag, ''),
 		e.id, CASE WHEN e.id IS NULL THEN '' ELSE t.key || '-' || e.number END, COALESCE(e.title, ''),
 		sh.handed_over_at, sh.handed_over_by, COALESCE(sh.tested_ci, ''),
-		(SELECT eh.handed_over_at FROM issue_ship eh WHERE eh.issue_id = e.id), (SELECT eh.handed_over_by FROM issue_ship eh WHERE eh.issue_id = e.id)
+		(SELECT eh.handed_over_at FROM issue_ship eh WHERE eh.issue_id = e.id), (SELECT eh.handed_over_by FROM issue_ship eh WHERE eh.issue_id = e.id),
+		`+noUserTestSQL+`
 		FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id
 		LEFT JOIN issues e ON e.id = i.epic_id AND e.team_id = i.team_id AND e.is_epic = 1 AND e.deleted_at IS NULL
 		LEFT JOIN projects p ON p.id = i.project_id
@@ -678,7 +696,7 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 		if err := rows.Scan(&ticked, &labeled, &x.PRs, &x.ID, &key, &num, &x.Title, &x.StateID, &x.StateType, &x.StateName, &parent, &assignee, &project, &x.ProjectName, &completed, &x.isEpic,
 			&x.Requested, &client, &x.ClientName, &x.RequestedUser, &tested, &testedBy, &rel, &x.Version, &relAt, &told, &toldBy,
 			&userAt, &userBy, &x.reminded, &x.FlagMode, &x.ownFlag, &epic, &x.EpicIdent, &x.EpicTitle,
-			&handAt, &handBy, &x.TestedCI, &epicHandAt, &epicHandBy); err != nil {
+			&handAt, &handBy, &x.TestedCI, &epicHandAt, &epicHandBy, &x.NoUserTest); err != nil {
 			return nil, err
 		}
 		x.HandedOverAt, x.HandedOverBy = nullS(handAt), nullP(handBy)
@@ -998,6 +1016,10 @@ func (s *Server) handlePutIssueRelease(w http.ResponseWriter, r *http.Request) {
 	if in.HandedOver != nil {
 		if !st.userTesting() {
 			writeErr(w, http.StatusBadRequest, "the team has no user testers (Team settings → Releases)")
+			return
+		}
+		if *in.HandedOver && s.skipsUserTest(ctx, is.ID) {
+			writeErr(w, http.StatusBadRequest, is.Identifier+" goes without user testing (switched off on its epic's plan): there is nothing to hand over")
 			return
 		}
 		if *in.HandedOver {
