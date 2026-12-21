@@ -24,7 +24,7 @@ func TestEpics(t *testing.T) {
 	alex.do("POST", "/api/v1/teams", map[string]any{"name": "Ops", "key": "OPS", "preset": "software"}, 201, &ops)
 
 	var epic store.Issue
-	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": web.ID, "title": "Checkout v2", "is_epic": true}, 201, &epic)
+	alex.do("POST", "/api/v1/issues", planned(map[string]any{"team_id": web.ID, "title": "Checkout v2", "is_epic": true}), 201, &epic)
 	if !epic.IsEpic {
 		t.Fatal("not an epic")
 	}
@@ -88,7 +88,7 @@ func TestEpics(t *testing.T) {
 	alex.do("PATCH", "/api/v1/issues/"+other.Identifier, map[string]any{"epic_id": epic.ID}, 400, nil) // another team
 	alex.do("PATCH", "/api/v1/issues/"+b.Identifier, map[string]any{"epic_id": a.Identifier}, 400, nil) // not an epic
 	var second store.Issue
-	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": web.ID, "title": "Payments", "is_epic": true}, 201, &second)
+	alex.do("POST", "/api/v1/issues", planned(map[string]any{"team_id": web.ID, "title": "Payments", "is_epic": true}), 201, &second)
 	alex.do("PATCH", "/api/v1/issues/"+second.Identifier, map[string]any{"epic_id": epic.ID}, 400, nil) // no epics in epics
 	alex.do("PATCH", "/api/v1/issues/"+b.Identifier, map[string]any{"epic": "none"}, 200, nil)
 	alex.do("GET", "/api/v1/issues/"+b.Identifier, nil, 200, &one)
@@ -107,7 +107,7 @@ func TestEpics(t *testing.T) {
 	for _, title := range []string{"Index", "Results page"} {
 		alex.do("POST", "/api/v1/issues", map[string]any{"team_id": web.ID, "title": title, "parent_id": parent.ID}, 201, nil)
 	}
-	alex.do("PATCH", "/api/v1/issues/"+parent.Identifier, map[string]any{"is_epic": true}, 200, nil)
+	alex.do("PATCH", "/api/v1/issues/"+parent.Identifier, planned(map[string]any{"is_epic": true}), 200, nil)
 	alex.do("GET", "/api/v1/issues/"+parent.Identifier, nil, 200, &d)
 	if len(d.SubIssues) != 0 || len(d.EpicIssues) != 2 {
 		t.Fatalf("after becoming an epic: %d sub-issues, %d epic issues", len(d.SubIssues), len(d.EpicIssues))

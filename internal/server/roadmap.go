@@ -61,6 +61,9 @@ type epicView struct {
 	Testers      []int64                   `json:"testers"`       // the team's user testers (none = any member signs user testing off)
 	CanSign      bool                      `json:"can_sign"`      // the viewer may sign the next step off
 	CanEdit      bool                      `json:"can_edit"`
+	// Missing: what this epic still lacks of what every epic has (older
+	// epics made before ATH-976; a new one can't miss anything).
+	Missing []string `json:"missing"`
 	// UITests: its done issues by their newest UI test (teams that run UI
 	// tests; an information line, no sign-off follows from it).
 	UITests *store.UITestCounts `json:"ui_tests,omitempty"`
@@ -169,6 +172,7 @@ func (s *Server) roadmapViews(ctx context.Context, a *access, teamIDs []int64, o
 	today := s.today(ctx, a.uid)
 	loc := s.loc(ctx, a.uid)
 	settings := map[int64]releaseSettings{}
+	projectsOf := map[int64]bool{}
 	out := make([]*epicView, 0, len(list))
 	for _, e := range list {
 		st, ok := settings[e.TeamID]
@@ -178,6 +182,17 @@ func (s *Server) roadmapViews(ctx context.Context, a *access, teamIDs []int64, o
 		}
 		v := viewEpic(e, today, loc, st.TestDays, st.Testers)
 		v.CanEdit = a.can(e.TeamID, needWrite)
+		v.Missing = epicMissing(e.ProjectID, e.AssigneeID, *e.Plan, func() bool {
+			has, ok := projectsOf[e.TeamID]
+			if !ok {
+				has = s.teamHasOpenProjects(ctx, e.TeamID)
+				projectsOf[e.TeamID] = has
+			}
+			return has
+		})
+		if v.Missing == nil {
+			v.Missing = []string{}
+		}
 		v.CanSign = v.CanEdit && v.Next != "" && (v.Next != "user_testing" || len(v.Testers) == 0 || slices.Contains(v.Testers, a.uid))
 		out = append(out, v)
 	}
@@ -258,6 +273,10 @@ func (s *Server) handleEpicPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.checkPlan(is, in); err != nil {
+		s.fail(w, err, "plan")
+		return
+	}
+	if err := s.checkEpicChange(r.Context(), is, is, in); err != nil {
 		s.fail(w, err, "plan")
 		return
 	}

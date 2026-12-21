@@ -577,6 +577,9 @@ func (s *Server) createIssue(ctx context.Context, a *access, who actor, in issue
 	if strings.TrimSpace(is.Title) == "" {
 		return nil, badRequest("an issue needs a title")
 	}
+	if err := s.checkNewEpic(ctx, is, in.planInput); err != nil {
+		return nil, err
+	}
 	if is.StateID == 0 {
 		is.StateID = s.defaultState(ctx, team, who, a)
 	}
@@ -1248,6 +1251,9 @@ func (s *Server) updateIssue(ctx context.Context, a *access, who actor, is *stor
 	}
 	hist, err := s.applyIssueInput(ctx, a, who, team, is, in, false)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkEpicChange(ctx, &before, is, in.planInput); err != nil {
 		return nil, err
 	}
 	if len(hist) == 0 && in.SortOrder == nil {
