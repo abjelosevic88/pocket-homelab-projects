@@ -53,6 +53,7 @@ export function EpicPlanBox({ plan, today, onChanged, header, openLink }: { plan
   }
   const setDate = (k: 'start_date' | 'launch_date', v: string) => {
     if (v === e[k]) return
+    if (!v && e[k]) { toast(k === 'start_date' ? 'An epic always has a start date' : 'An epic always has a target launch date', 'err'); return }
     const other = k === 'start_date' ? e.launch_date : e.start_date
     if (v && other && (k === 'start_date' ? v > other : v < other)) { toast('The target launch date is before the start date', 'err'); return }
     save({ [k]: v }, { [k]: e[k] }, k === 'launch_date' && v ? `Target launch ${shortDate(v)} · handover ${shortDate(handoverOf(v, e.test_days))}` : undefined)
@@ -70,6 +71,7 @@ export function EpicPlanBox({ plan, today, onChanged, header, openLink }: { plan
       </div>}
       {!header && (e.risk || e.ready) && <div className="ep-meta"><PhaseChip e={e} /><RiskChip e={e} /></div>}
 
+      {!!e.missing?.length && <div className="ep-warn"><Icon name="alert" size={14} /><span>Every epic has a project, a lead, Done when and two dates. {e.identifier} still needs {e.missing.join(', ').replace(/, ([^,]*)$/, ' and $1')}.</span></div>}
       {e.risk === 'handover_late' && <div className="ep-warn"><Icon name="alert" size={14} />The target handover ({shortDate(e.handover_date)}) has passed and {e.identifier} isn't handed over yet. Move the launch date or hold the handover call.</div>}
       {e.risk === 'late' && <div className="ep-warn"><Icon name="alert" size={14} />The target launch ({shortDate(e.launch_date)}) has passed and {e.identifier} isn't launched.</div>}
 
@@ -78,7 +80,7 @@ export function EpicPlanBox({ plan, today, onChanged, header, openLink }: { plan
         {editDW ? <>
           <textarea className="ep-dw-input" autoFocus rows={3} value={doneWhen} maxLength={2000} placeholder="The outcome that tells everyone this is done, e.g. Meetings are on for every workspace."
             onChange={ev => setDoneWhen(ev.target.value)} onKeyDown={ev => { if (ev.key === 'Escape') { setDoneWhen(e.done_when); setEditDW(false) } if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { setEditDW(false); save({ done_when: doneWhen }) } }} />
-          <div className="row gap-s mt-s"><button type="button" className="btn sm primary" disabled={busy} onClick={() => { setEditDW(false); save({ done_when: doneWhen }) }}>Save</button><button type="button" className="btn sm" onClick={() => { setDoneWhen(e.done_when); setEditDW(false) }}>Cancel</button></div>
+          <div className="row gap-s mt-s"><button type="button" className="btn sm primary" disabled={busy || (!doneWhen.trim() && !!e.done_when)} title={!doneWhen.trim() && e.done_when ? 'An epic always says when it is done' : undefined} onClick={() => { setEditDW(false); save({ done_when: doneWhen }) }}>Save</button><button type="button" className="btn sm" onClick={() => { setDoneWhen(e.done_when); setEditDW(false) }}>Cancel</button></div>
         </> : <button type="button" className="ep-dw" disabled={!can} onClick={() => setEditDW(true)}>{e.done_when || <span className="faint">{can ? 'Add what "done" means for this epic…' : 'Not written yet.'}</span>}</button>}
       </div>
 

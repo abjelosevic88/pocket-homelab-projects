@@ -19,6 +19,8 @@ export interface EpicPlan {
   phase: Phase; stage: Stage; ready: boolean; next: Step | ''; risk: Risk
   days_left: number | null; testing_day: number; testing_until: string; testers: number[]
   can_sign: boolean; can_edit: boolean
+  /** what it lacks of what every epic has (older epics; new ones can't miss anything) */
+  missing?: string[]
   /** its done issues by their newest UI test (teams that run UI tests) */
   ui_tests?: { passed: number; look: number; failed: number; not_run: number }
 }

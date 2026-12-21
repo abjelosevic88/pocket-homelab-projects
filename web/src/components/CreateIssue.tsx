@@ -14,6 +14,8 @@ import { MarkdownEditor } from './MarkdownEditor'
 import { LabelPill, PersonAvatar, PriorityIcon, ProjectMark, StatusIcon, personName } from './issue-bits'
 import { PickerMenu, PropertyPicker, TeamMark, useItems, type Prop } from './pickers'
 import { type Anchor, Modal, Switch, rectOf, useToast } from './ui'
+import { EpicFields, epicMissing, joinAnd, openProjects } from './roadmap/EpicFields'
+import '../styles/roadmap.css'
 
 export interface IssueDefaults {
   team_id?: number; state_id?: number; priority?: number; assignee_id?: number | null; label_ids?: number[]; project_id?: number | null
@@ -54,6 +56,8 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
     cycle_id: defaults.cycle_id ?? null, due_date: defaults.due_date || '', estimate: defaults.estimate ?? null,
     epic_id: defaults.epic_id ?? null, is_epic: !!defaults.is_epic,
   })
+  // An epic's plan: every epic has Done when, a start and a target launch date (ATH-976)
+  const [plan, setPlan] = useState({ done_when: '', start_date: app.boot?.today || '', launch_date: '' })
   // The team's default assignee (Team settings → General) fills an untouched assignee
   const teamDefaultAssignee = (): number | null => {
     const v = team?.default_assignee || 'creator'
@@ -116,7 +120,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
   }
 
   const submit = async () => {
-    if (!d.title.trim() || !teamId || busy) return
+    if (!d.title.trim() || !teamId || busy || epicNeeds.length || epicBad) return
     setBusy(true)
     const pending = heldIn(d.description)
     try {
@@ -124,7 +128,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
         assignee_id: d.assignee_id || 0, label_ids: d.label_ids, project_id: d.project_id || 0, milestone_id: d.milestone_id || 0, cycle_id: d.cycle_id || 0,
         due_date: d.due_date, estimate: d.estimate }
       if (defaults.parent_id) body.parent_id = defaults.parent_id
-      if (d.is_epic) body.is_epic = true
+      if (d.is_epic) Object.assign(body, { is_epic: true, done_when: plan.done_when.trim(), start_date: plan.start_date, launch_date: plan.launch_date })
       else if (d.epic_id) body.epic_id = d.epic_id
       if (templateId) body.template_id = templateId
       const is = await api.post<Issue>(`${V1}/issues`, body)
@@ -145,7 +149,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
       emitChange({ kind: 'issue', team_ids: [is.team_id], ids: [is.id] })
       if (is.is_epic) app.reload().catch(() => {})
       toast(<>Created {is.is_epic ? 'epic ' : ''}<b>{is.identifier}</b></>, 'ok', { label: 'Open', run: () => navigate(`/issue/${is.identifier}`) })
-      if (more) { setD(x => ({ ...x, title: '', description: '' })); setTemplateId(0); titleRef.current?.focus() } else onClose()
+      if (more) { setD(x => ({ ...x, title: '', description: '' })); setPlan(x => ({ ...x, done_when: '' })); setTemplateId(0); titleRef.current?.focus() } else onClose()
     } catch (e) { toast((e as Error).message, 'err') } finally { setBusy(false) }
   }
 
@@ -165,6 +169,9 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
   const state = app.state(stateId)
   const project = app.project(d.project_id)
   const cycle = app.cycle(d.cycle_id)
+  const epicNeeds = d.is_epic ? epicMissing({ ...plan, project_id: d.project_id || 0, assignee_id: d.assignee_id || 0 }, openProjects(app.projects, teamId).length > 0) : []
+  const epicBad = d.is_epic && !!plan.start_date && !!plan.launch_date && plan.launch_date < plan.start_date
+  const needChip = (missing: boolean) => d.is_epic && missing ? ' need' : ''
 
   if (!writable.length) return (
     <Modal title="New issue" onClose={onClose} size="sm">
@@ -198,21 +205,26 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
       <div className="ci-props">
         <button type="button" className="chip" onClick={open('state')}><StatusIcon state={state} />{state?.name || 'Status'}</button>
         {fieldOn(team, 'priority') && <button type="button" className="chip" onClick={open('priority')}><PriorityIcon priority={d.priority} />{d.priority ? priorityLabel(d.priority) : 'Priority'}</button>}
-        <button type="button" className="chip" onClick={open('assignee')}><PersonAvatar person={app.person(d.assignee_id)} size={16} />{d.assignee_id ? personName(app.person(d.assignee_id)) : 'Assignee'}</button>
+        <button type="button" className={`chip${needChip(!d.assignee_id)}`} title={d.is_epic ? 'The epic’s lead: who owns it' : undefined} onClick={open('assignee')}><PersonAvatar person={app.person(d.assignee_id)} size={16} />{d.assignee_id ? personName(app.person(d.assignee_id)) : d.is_epic ? 'Lead *' : 'Assignee'}</button>
         {fieldOn(team, 'labels') && <button type="button" className="chip" onClick={open('labels')}>{d.label_ids.length ? d.label_ids.map(id => { const l = app.label(id); return l ? <LabelPill key={id} name={l.name} color={l.color} /> : null }) : <><Icon name="tag" size={13} />Labels</>}</button>}
         {!d.is_epic && app.epics.some(e => e.team_id === teamId) && <button type="button" className="chip" onClick={open('epic')}><Icon name="epic" size={12} className={epic ? 'epic-mark' : ''} />{epic ? epic.title : 'Epic'}</button>}
-        <button type="button" className="chip" onClick={open('project')}>{project ? <><ProjectMark icon={project.icon} color={project.color} size={13} />{project.name}</> : <><Icon name="briefcase" size={13} />Project</>}</button>
+        <button type="button" className={`chip${needChip(!d.project_id && openProjects(app.projects, teamId).length > 0)}`} onClick={open('project')}>{project ? <><ProjectMark icon={project.icon} color={project.color} size={13} />{project.name}</> : <><Icon name="briefcase" size={13} />{d.is_epic && openProjects(app.projects, teamId).length > 0 ? 'Project *' : 'Project'}</>}</button>
         {project && fieldOn(team, 'milestone') && <button type="button" className="chip" onClick={open('milestone')}><Icon name="diamond" size={12} />{app.milestone(d.milestone_id)?.name || 'Milestone'}</button>}
         {fieldOn(team, 'cycle') && <button type="button" className="chip" onClick={open('cycle')}><Icon name="cycle" size={13} />{cycle ? cycle.name || `Cycle ${cycle.number}` : 'Cycle'}</button>}
         {fieldOn(team, 'estimate') && <button type="button" className="chip" onClick={open('estimate')}><Icon name="triangle" size={12} />{d.estimate !== null ? estimateLabel(team?.estimate_scale, d.estimate) : 'Estimate'}</button>}
         {fieldOn(team, 'due') && <button type="button" className="chip" onClick={open('due')}><Icon name="calendar" size={13} />{d.due_date ? shortDate(d.due_date) : 'Due date'}</button>}
       </div>
+      {d.is_epic && <div className="ci-epic">
+        <div className="ci-epic-cap">Every epic has a project, a lead, Done when and two dates</div>
+        <EpicFields teamId={teamId} people={false} today={app.boot?.today || ''} value={{ ...plan, project_id: d.project_id || 0, assignee_id: d.assignee_id || 0 }} onChange={p => setPlan(x => ({ ...x, ...p }))} />
+      </div>}
       <div className="ci-foot">
         <button type="button" className="btn ghost sm" onClick={writeWithAI} disabled={ai} title="Pocket AI writes a description with acceptance criteria"><Icon name="sparkles" size={14} />{ai ? 'Writing…' : 'Write with AI'}</button>
         <span className="spacer" />
+        {epicNeeds.length > 0 && <span className="epic-need">Still needed: {joinAnd(epicNeeds)}</span>}
         {!defaults.parent_id && <label className="row small muted" style={{ gap: 8 }} title="An epic holds other issues of the team: one bigger piece of work"><Switch checked={d.is_epic} onChange={v => setD(x => ({ ...x, is_epic: v }))} size="sm" />Epic</label>}
         <label className="row small muted" style={{ gap: 8 }}><Switch checked={more} onChange={setMore} size="sm" />Create more</label>
-        <button type="button" className="btn primary" disabled={!d.title.trim() || busy} onClick={submit}>{busy ? 'Creating…' : `Create ${noun}`}<kbd className="kbd-on-primary">⌘↵</kbd></button>
+        <button type="button" className="btn primary" disabled={!d.title.trim() || busy || epicNeeds.length > 0 || epicBad} onClick={submit}>{busy ? 'Creating…' : `Create ${noun}`}<kbd className="kbd-on-primary">⌘↵</kbd></button>
       </div>
       {prop?.p === 'team' && <PickerMenu anchor={prop.at} items={items.teams()} selected={teamId} onPick={v => { setTeamId(v); setD(x => ({ ...x, state_id: 0, label_ids: [], cycle_id: null, epic_id: null })); setTemplateId(0) }} onClose={() => setProp(null)} />}
       {prop?.p === 'template' && <PickerMenu anchor={prop.at} items={templates.map(t => ({ value: t.id, label: t.name, icon: <Icon name="file-text" size={13} />, hint: t.recur ? 'repeats' : undefined }))} selected={templateId}

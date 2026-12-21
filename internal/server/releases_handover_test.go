@@ -60,7 +60,7 @@ func TestReleaseHandoverAndAutoTest(t *testing.T) {
 		}
 	}
 	var epic store.Issue
-	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": team.ID, "title": "Meetings", "is_epic": true}, 201, &epic)
+	alex.do("POST", "/api/v1/issues", planned(map[string]any{"team_id": team.ID, "title": "Meetings", "is_epic": true}), 201, &epic)
 	issue := func(title string, extra map[string]any) store.Issue {
 		body := map[string]any{"team_id": team.ID, "title": title}
 		for k, v := range extra {

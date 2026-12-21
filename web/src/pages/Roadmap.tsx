@@ -23,6 +23,7 @@ import { ThisWeek, Period, periodStart } from '../components/roadmap/ThisWeek'
 import { EpicTable, SortKey, sortEpics } from '../components/roadmap/EpicTable'
 import { EpicKanban, KanbanBy } from '../components/roadmap/EpicKanban'
 import { EpicPlanBox } from '../components/roadmap/EpicPlanBox'
+import { EpicFields, type EpicDraft, epicMissing, joinAnd, openProjects } from '../components/roadmap/EpicFields'
 
 type View = 'week' | 'timeline' | 'table' | 'kanban'
 const VIEW_KEY = 'pp-roadmap-view'
@@ -197,19 +198,17 @@ function NewEpic({ onClose, onMade }: { onClose: () => void; onMade: (id: number
   const today = app.boot?.today || isoDay(new Date())
   const [team, setTeam] = useState<number>(teams[0]?.id || 0)
   const [title, setTitle] = useState('')
-  const [project, setProject] = useState<number>(0)
-  const [lead, setLead] = useState<number>(app.user?.id || 0)
-  const [doneWhen, setDoneWhen] = useState('')
-  const [start, setStart] = useState(today)
-  const [launch, setLaunch] = useState(addDays(today, 63))
+  // Every epic has a project, a lead, Done when and both dates (ATH-976)
+  const [f, setF] = useState<EpicDraft>({ project_id: 0, assignee_id: app.user?.id || 0, done_when: '', start_date: today, launch_date: '' })
   const [busy, setBusy] = useState(false)
-  const projects = app.projects.filter(p => p.team_ids.includes(team) && p.status !== 'completed' && p.status !== 'canceled')
-  const bad = !!start && !!launch && launch < start
+  const missing = epicMissing(f, openProjects(app.projects, team).length > 0)
+  const bad = !!f.start_date && !!f.launch_date && f.launch_date < f.start_date
+  const ok = !!title.trim() && !bad && !!team && !missing.length
   const make = async () => {
-    if (!title.trim() || bad) return
+    if (!ok || busy) return
     setBusy(true)
     try {
-      const is = await api.post<Issue>(`${V1}/issues`, { team_id: team, title: title.trim(), is_epic: true, project_id: project || 0, assignee_id: lead || 0, start_date: start, launch_date: launch, done_when: doneWhen.trim() })
+      const is = await api.post<Issue>(`${V1}/issues`, { team_id: team, title: title.trim(), is_epic: true, project_id: f.project_id || 0, assignee_id: f.assignee_id || 0, start_date: f.start_date, launch_date: f.launch_date, done_when: f.done_when.trim() })
       toast(<>Epic <b>{is.identifier}</b> is on the roadmap</>)
       app.reload().catch(() => {})
       onMade(is.id)
@@ -217,23 +216,14 @@ function NewEpic({ onClose, onMade }: { onClose: () => void; onMade: (id: number
   }
   return (
     <Modal title="New epic" onClose={onClose} footer={<>
+      {missing.length > 0 && <span className="epic-need grow">Still needed: {joinAnd(missing)}</span>}
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={busy || !title.trim() || bad || !team} onClick={make}>Create epic</button>
+      <button type="button" className="btn primary" disabled={busy || !ok} onClick={make}>Create epic</button>
     </>}>
       <div className="rm-form">
         <Field label="Name"><input autoFocus value={title} placeholder="An outcome, e.g. Meetings launched" onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') make() }} /></Field>
-        <Field label="Done when" help="What tells everyone it's done."><textarea rows={2} value={doneWhen} placeholder="e.g. Meetings are on for every workspace and nobody needs the old notes." onChange={e => setDoneWhen(e.target.value)} /></Field>
-        <div className="two-col">
-          {teams.length > 1 && <Field label="Team"><Select value={team} onChange={v => { setTeam(v); setProject(0) }} options={teams.map(t => ({ value: t.id, label: t.name }))} /></Field>}
-          <Field label="Project"><Select value={project} onChange={setProject} options={[{ value: 0, label: 'No project' }, ...projects.map(p => ({ value: p.id, label: p.name, icon: <ProjectMark icon={p.icon} color={p.color} size={14} /> }))]} /></Field>
-          <Field label="Lead"><Select value={lead} onChange={setLead} searchable options={[{ value: 0, label: 'No lead' }, ...app.people.map(p => ({ value: p.id, label: personName(p) }))]} /></Field>
-        </div>
-        <div className="two-col">
-          <Field label="1 · Start date"><input type="date" value={start} max={launch || undefined} onChange={e => setStart(e.target.value)} /></Field>
-          <Field label="2 · Target launch date"><input type="date" value={launch} min={start || undefined} onChange={e => setLaunch(e.target.value)} /></Field>
-        </div>
-        {launch && !bad && <p className="muted small">Target handover {shortDate(handoverOf(launch, 7))}: the last 7 days before the launch are user testing (or the team's own testing days).</p>}
-        {bad && <p className="danger-text small">The target launch date is before the start date.</p>}
+        {teams.length > 1 && <Field label="Team"><Select value={team} onChange={v => { setTeam(v); setF(x => ({ ...x, project_id: 0 })) }} options={teams.map(t => ({ value: t.id, label: t.name }))} /></Field>}
+        <EpicFields teamId={team} today={today} value={f} onChange={p => setF(x => ({ ...x, ...p }))} />
       </div>
     </Modal>
   )

@@ -35,6 +35,8 @@ import { StickyNote } from '../components/issue/StickyNote'
 import { ReleaseBox } from '../components/issue/ReleaseBox'
 import { TestStepsSection } from '../components/issue/TestSteps'
 import { EpicPlanSection } from '../components/roadmap/EpicPlanSection'
+import { MakeEpicDialog } from '../components/roadmap/MakeEpicDialog'
+import type { EpicDraft } from '../components/roadmap/EpicFields'
 import '../styles/releases.css'
 import { CodeButton, CodeConversations, type CodePanel, sameConversation, CodePanelContext, CodeSide, type IssueCode, useIssueCode } from '../components/issue/CodeWithAI'
 import '../styles/issues.css'
@@ -203,16 +205,19 @@ export default function IssuePage() {
   const restore = async () => { await api.post(`${V1}/issues/${d.id}/restore`); emitChange({ kind: 'issue', team_ids: [d.team_id], ids: [d.id] }); load() }
   // Make it an epic (its sub-issues of the team become the epic's issues) or
   // turn it back into an issue (its issues become sub-issues again).
-  const setEpic = async (on: boolean) => {
-    setEpicAsk(false)
+  const setEpic = async (on: boolean, f?: EpicDraft) => {
     try {
-      const fresh = await patchIssue(d.id, { is_epic: on })
+      const fresh = await patchIssue(d.id, on && f
+        ? { is_epic: true, project_id: f.project_id || 0, assignee_id: f.assignee_id || 0, done_when: f.done_when.trim(), start_date: f.start_date, launch_date: f.launch_date }
+        : { is_epic: on })
+      setEpicAsk(false)
       merge(fresh); load(); app.reload().catch(() => {})
       emitChange({ kind: 'issue', team_ids: [d.team_id] })
       toast(on ? `${d.identifier} is an epic now` : `${d.identifier} is an issue again`)
-    } catch (e) { toast((e as Error).message, 'err') }
+    } catch (e) { setEpicAsk(on); toast((e as Error).message, 'err') }
   }
-  const askEpic = () => { if (d.is_epic ? d.epic_issues.length > 0 : d.sub_issues.length > 0 || !!d.parent || !!d.epic) setEpicAsk(true); else setEpic(!d.is_epic) }
+  // making an epic always asks: every epic has a project, a lead, Done when and two dates (ATH-976)
+  const askEpic = () => { if (!d.is_epic || d.epic_issues.length > 0) setEpicAsk(true); else setEpic(false) }
   const archive = async (on: boolean) => { const fresh = await patchUndo(d, { archived: on }, false); if (fresh) toast(on ? 'Archived' : 'Unarchived') }
   const addTask = async (when: string) => {
     try { await api.post(`${V1}/issues/${d.id}/task`, { when }); toast('Added to your Pocket Tasks'); load() } catch (e) { toast((e as Error).message, 'err') }
@@ -311,7 +316,8 @@ export default function IssuePage() {
       {menu && <Menu anchor={menu} items={menuItems} width={240} align="right" onClose={() => setMenu(null)} />}
       {copyMenu && <Menu anchor={copyMenu} items={copyItems} width={240} align="right" onClose={() => setCopyMenu(null)} />}
       {moveTeam && <TeamMove issue={d} anchor={moveTeam} onClose={() => setMoveTeam(null)} onMoved={fresh => { toast(`Moved to ${app.team(fresh.team_id)?.name} as ${fresh.identifier}`); navigate(`/issue/${fresh.identifier}`, { replace: true }) }} />}
-      {epicAsk && <Confirm danger={false} title={d.is_epic ? `Turn ${d.identifier} back into an issue?` : `Make ${d.identifier} an epic?`}
+      {epicAsk && !d.is_epic && <MakeEpicDialog issue={d} onClose={() => setEpicAsk(false)} onMake={f => setEpic(true, f)} />}
+      {epicAsk && d.is_epic && <Confirm danger={false} title={d.is_epic ? `Turn ${d.identifier} back into an issue?` : `Make ${d.identifier} an epic?`}
         confirmLabel={d.is_epic ? 'Turn into an issue' : 'Make it an epic'} onCancel={() => setEpicAsk(false)} onConfirm={() => setEpic(!d.is_epic)}
         message={d.is_epic
           ? <>Its {d.epic_issues.length} issue{d.epic_issues.length === 1 ? '' : 's'} leave the epic. Those without a parent become its sub-issues.</>

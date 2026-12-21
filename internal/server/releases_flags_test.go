@@ -123,7 +123,7 @@ func TestReleaseTestingAndFlags(t *testing.T) {
 		return is
 	}
 	var epic store.Issue
-	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": team.ID, "title": "Meetings", "is_epic": true}, 201, &epic)
+	alex.do("POST", "/api/v1/issues", planned(map[string]any{"team_id": team.ID, "title": "Meetings", "is_epic": true}), 201, &epic)
 	meet := issue("Meetings page", nil)                                       // PR #21 uses MEETINGS_ENABLED (and others)
 	ui := issue("New UI", nil)                                                // PR #22 adds NEW_UI_ENABLED to an env file
 	plain := issue("Typo", nil)                                               // no PR, no flag

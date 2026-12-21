@@ -187,7 +187,7 @@ func TestRoadmapReleaseHandover(t *testing.T) {
 	alex.do("POST", "/api/v1/teams", map[string]any{"name": "Web", "key": "WEB", "preset": "software"}, 201, &web)
 	alex.do("PUT", "/api/v1/teams/WEB/releases/settings", map[string]any{"testers": []int64{alex.user.ID}}, 200, nil)
 	var epic store.Issue
-	alex.do("POST", "/api/v1/issues", map[string]any{"team_id": web.ID, "title": "Meetings", "is_epic": true, "launch_date": time.Now().AddDate(0, 0, 9).Format("2006-01-02")}, 201, &epic)
+	alex.do("POST", "/api/v1/issues", planned(map[string]any{"team_id": web.ID, "title": "Meetings", "is_epic": true, "launch_date": time.Now().AddDate(0, 0, 9).Format("2006-01-02")}), 201, &epic)
 	alex.do("PUT", "/api/v1/issues/"+epic.Identifier+"/release", map[string]any{"handed_over": true}, 200, nil)
 	var rm roadmapOut
 	alex.do("GET", "/api/v1/roadmap", nil, 200, &rm)
