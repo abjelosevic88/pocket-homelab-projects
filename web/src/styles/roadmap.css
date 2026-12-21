@@ -231,6 +231,6 @@
 .rm-klead { display: inline-flex; align-items: center; gap: 5px; padding: 1px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; }
 .rm-klead:hover:not(:disabled) { border-color: var(--border); }
 .rm-klead:disabled { cursor: default; }
-.rm-klead span { padding-right: 6px; }
+.rm-klead .rm-klead-l { padding-right: 6px; } /* only the "Lead" label: the avatar keeps its initials centred */
 .rm-knew { display: flex; align-items: center; gap: 6px; width: 100%; padding: 9px 11px; border: 1px dashed var(--border); border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .rm-knew:hover { color: var(--text); border-style: solid; background: var(--bg); }
