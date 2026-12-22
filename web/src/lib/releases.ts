@@ -85,7 +85,27 @@ export interface TeamClient { id: number; name: string; issues: number }
 export interface ReleaseSettings {
   enabled: boolean; repo: string; slack_channel_id: number | null; announcers: number[]; since: string; branch: string; skip_labels: number[]
   testers?: number[]; test_days?: number; flag_envs?: FlagEnv[]; auto_tested?: boolean; test_email?: boolean
+  /** page changes: the file the app's menu is written in ('' = not tracked) and who gives the OK (none = the admins) */
+  page_file?: string; page_approvers?: number[]
 }
+
+/** A page of the app's menu, as read from its source. */
+export interface MenuPage { id: string; label: string; path: string; section: string; internal: boolean; soon: boolean; who: 'everyone' | 'some' | 'admins'; why: string[] | null }
+
+/** A page the next release adds, renames, moves, opens to others or removes. */
+export interface PageChange {
+  /** exactly this change: an OK counts only for it */
+  print: string; label: string
+  kinds: ('added' | 'removed' | 'renamed' | 'moved' | 'audience' | 'opened' | 'declared')[]
+  now: MenuPage | null; was: MenuPage | null; replaces: string[]
+  /** who sees it, as its pull request says */
+  declared: '' | 'everyone' | 'admins'
+  warnings: string[]
+  prs: { number: number; title: string; url: string; issues: { identifier: string; title: string }[] }[]
+  ok_by: number | null; ok_at: string
+}
+export interface PageChanges { file: string; base: string; branch: string; at: string; error: string; changes: PageChange[]; waiting: number; can_ok: boolean }
+export const putPageOK = (team: string, print: string, ok: boolean) => api.post(`${V1}/teams/${team}/releases/pages/ok`, { print, ok })
 
 /** An epic in user testing: its issues waiting for a user test (and how many of them are in the next push). */
 export interface TestingEpic { id: number; identifier: string; title: string; waiting: number; next: number }
@@ -100,6 +120,8 @@ export interface ReleasesView {
   epics?: EpicRef[]; flags?: FlagsView | null; testing_epics?: TestingEpic[]
   /** the instance has "How to test" (missing on an older connected one) */
   steps?: boolean
+  /** the next release's page changes (missing = not tracked, or an older instance) */
+  pages?: PageChanges | null
 }
 
 export interface IssueRelease {

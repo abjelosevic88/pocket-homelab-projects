@@ -81,6 +81,10 @@ type releaseSettings struct {
 	AutoTested bool `json:"auto_tested"`
 	// TestEmail: the testers' daily list also goes by e-mail (when the server can send it).
 	TestEmail bool `json:"test_email"`
+	// Page changes (page_changes.go): the file the app's menu is written in
+	// ('' = not tracked), and who gives the OK (none = the team's admins).
+	PageFile      string  `json:"page_file"`
+	PageApprovers []int64 `json:"page_approvers"`
 }
 
 // userTesting: the team's issues need a user test before they are announced.
@@ -89,11 +93,15 @@ func (st releaseSettings) userTesting() bool { return len(st.Testers) > 0 }
 func (s *Server) releaseSettingsOf(ctx context.Context, teamID int64) releaseSettings {
 	var st releaseSettings
 	var ch sql.NullInt64
-	var ann, skip, testers, envs string
-	err := s.store.DB.QueryRowContext(ctx, `SELECT enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs, auto_tested, test_email FROM team_releases WHERE team_id = ?`, teamID).
-		Scan(&st.Enabled, &st.Repo, &ch, &ann, &st.Since, &st.Branch, &skip, &testers, &st.TestDays, &envs, &st.AutoTested, &st.TestEmail)
+	var ann, skip, testers, envs, approvers string
+	err := s.store.DB.QueryRowContext(ctx, `SELECT enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs, auto_tested, test_email, page_file, page_approvers FROM team_releases WHERE team_id = ?`, teamID).
+		Scan(&st.Enabled, &st.Repo, &ch, &ann, &st.Since, &st.Branch, &skip, &testers, &st.TestDays, &envs, &st.AutoTested, &st.TestEmail, &st.PageFile, &approvers)
 	if err != nil {
-		return releaseSettings{Announcers: []int64{}, SkipLabels: []int64{}, Testers: []int64{}, TestDays: 7, FlagEnvs: []flagEnv{}, TestEmail: true}
+		return releaseSettings{Announcers: []int64{}, SkipLabels: []int64{}, Testers: []int64{}, TestDays: 7, FlagEnvs: []flagEnv{}, TestEmail: true, PageApprovers: []int64{}}
+	}
+	_ = json.Unmarshal([]byte(approvers), &st.PageApprovers)
+	if st.PageApprovers == nil {
+		st.PageApprovers = []int64{}
 	}
 	_ = json.Unmarshal([]byte(testers), &st.Testers)
 	if st.Testers == nil {
@@ -135,14 +143,19 @@ func (s *Server) saveReleaseSettings(ctx context.Context, teamID int64, st relea
 	if st.TestDays < 1 {
 		st.TestDays = 7
 	}
+	if st.PageApprovers == nil {
+		st.PageApprovers = []int64{}
+	}
+	approvers, _ := json.Marshal(st.PageApprovers)
 	testers, _ := json.Marshal(st.Testers)
 	envs, _ := json.Marshal(st.FlagEnvs)
-	_, err := s.store.DB.ExecContext(ctx, `INSERT INTO team_releases (team_id, enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs, auto_tested, test_email, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.store.DB.ExecContext(ctx, `INSERT INTO team_releases (team_id, enabled, repo, slack_channel_id, announcers, since, branch, skip_labels, testers, test_days, flag_envs, auto_tested, test_email, page_file, page_approvers, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(team_id) DO UPDATE SET enabled=excluded.enabled, repo=excluded.repo, slack_channel_id=excluded.slack_channel_id,
 		announcers=excluded.announcers, since=excluded.since, branch=excluded.branch, skip_labels=excluded.skip_labels,
 		testers=excluded.testers, test_days=excluded.test_days, flag_envs=excluded.flag_envs,
-		auto_tested=excluded.auto_tested, test_email=excluded.test_email, updated_at=excluded.updated_at`,
-		teamID, st.Enabled, st.Repo, ptrArgI(st.SlackChannelID), string(ann), st.Since, st.Branch, string(skip), string(testers), st.TestDays, string(envs), st.AutoTested, st.TestEmail, store.Now())
+		auto_tested=excluded.auto_tested, test_email=excluded.test_email,
+		page_file=excluded.page_file, page_approvers=excluded.page_approvers, updated_at=excluded.updated_at`,
+		teamID, st.Enabled, st.Repo, ptrArgI(st.SlackChannelID), string(ann), st.Since, st.Branch, string(skip), string(testers), st.TestDays, string(envs), st.AutoTested, st.TestEmail, st.PageFile, string(approvers), store.Now())
 	return err
 }
 
@@ -254,6 +267,8 @@ func (s *Server) handlePutReleaseSettings(w http.ResponseWriter, r *http.Request
 		FlagEnvs       *[]flagEnv `json:"flag_envs"`
 		AutoTested     *bool      `json:"auto_tested"`
 		TestEmail      *bool      `json:"test_email"`
+		PageFile       *string    `json:"page_file"`
+		PageApprovers  *[]int64   `json:"page_approvers"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
@@ -349,6 +364,28 @@ func (s *Server) handlePutReleaseSettings(w http.ResponseWriter, r *http.Request
 	}
 	if in.TestEmail != nil {
 		st.TestEmail = *in.TestEmail
+	}
+	if in.PageFile != nil {
+		f, err := cleanPageFile(*in.PageFile)
+		if err != nil {
+			s.fail(w, err, "release settings")
+			return
+		}
+		st.PageFile = f
+	}
+	if in.PageApprovers != nil {
+		members := map[int64]bool{}
+		for _, id := range s.store.TeamMemberIDs(ctx, t.ID) {
+			members[id] = true
+		}
+		st.PageApprovers = []int64{}
+		for _, id := range *in.PageApprovers {
+			if !members[id] {
+				writeErr(w, http.StatusBadRequest, "page approvers must be members of the team")
+				return
+			}
+			st.PageApprovers = append(st.PageApprovers, id)
+		}
 	}
 	envsChanged := false
 	if in.FlagEnvs != nil {
@@ -1136,7 +1173,11 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 	clients, _ := s.teamClients(ctx, t.ID)
 	// the next release: issues merged on the development branch, not live yet
 	var pending map[string]any
+	var pages *pageChanges
 	if p := s.pendingOf(ctx, t, false); p != nil {
+		if pages = s.pagesOf(ctx, t, p, 10*time.Minute); pages != nil {
+			pages.CanOK = canOKPages(st, a, t.ID)
+		}
 		prs, ids := s.pendingMatched(ctx, t, p)
 		s.markNext(ctx, t.ID, rows, ids)
 		pending = map[string]any{"repo": p.Repo, "base": p.Base, "branch": p.Branch, "at": p.At, "error": p.Error, "prs": len(prs), "unlinked": unlinked(prs)}
@@ -1253,7 +1294,8 @@ func (s *Server) handleReleasesView(w http.ResponseWriter, r *http.Request) {
 		"slack_channel": channel, "ready": ready, "next": next, "waiting": waiting, "told": told, "releases": rels, "clients": clients,
 		"pending": pending, "flag_off": flagOff, "to_test": toTest, "tests": tests, "next_untested": untested, "next_in_user_test": inUserTest,
 		"epics": s.teamEpicList(ctx, t.ID), "flags": s.flagsView(ctx, t.ID, st, rows), "testing_epics": testingEpics,
-		"steps": true, // this instance has "How to test" (an older connected one does not: the page hides it)
+		"pages": pages, // the next release's page changes (null = not tracked)
+		"steps": true,  // this instance has "How to test" (an older connected one does not: the page hides it)
 	})
 }
 
@@ -2036,7 +2078,7 @@ func (s *Server) releaseLoop(ctx context.Context) {
 		for _, id := range ids {
 			if t, err := s.store.GetTeam(ctx, id); err == nil && t.ArchivedAt == nil {
 				_, _ = s.checkReleases(ctx, t)
-				s.pendingOf(ctx, t, true)
+				s.pagesOf(ctx, t, s.pendingOf(ctx, t, true), 8*time.Minute)
 				s.flagsDue(ctx, t)
 				s.readPRFlags(ctx, t, 30)
 				s.autoTest(ctx, t, 15)
@@ -2108,7 +2150,7 @@ func (s *Server) handleCheckReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := s.checkReleases(r.Context(), t)
-	s.pendingOf(r.Context(), t, true)
+	s.pagesOf(r.Context(), t, s.pendingOf(r.Context(), t, true), 0)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return

@@ -391,6 +391,9 @@ func (s *Server) handleReleasesAI(w http.ResponseWriter, r *http.Request) {
 		_, ids := s.pendingMatched(ctx, t, p)
 		s.markNext(ctx, t.ID, rows, ids)
 		pendingOut = map[string]any{"branch": p.Branch, "since_release": p.Base, "error": p.Error}
+		if pages := s.pagesOf(ctx, t, p, 10*time.Minute); pages != nil { // pages it adds, renames, moves or removes, and which wait for an OK
+			pendingOut["page_changes"] = aiPages(pages)
+		}
 	}
 	base := strings.TrimRight(s.cfg.BaseURL, "/")
 	name := func(id *int64) string {

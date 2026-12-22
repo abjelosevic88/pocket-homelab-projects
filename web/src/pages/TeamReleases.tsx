@@ -15,6 +15,7 @@ import { Select, type Option } from '../components/Select'
 import { Confirm, Empty, errMsg, Loading, MenuButton, Prompt, rectOf, Spinner, useToast, type Anchor } from '../components/ui'
 import FlagsPanel, { compareFlags } from './ReleaseFlags'
 import HandOverDialog from './HandOverDialog'
+import PageChangesPanel, { PagesWaiting } from './PageChanges'
 import '../styles/releases.css'
 
 type When = 'all' | 'told' | '7' | '30'
@@ -524,8 +525,10 @@ export default function TeamReleases({ team }: { team: Team }) {
           </ul>
           {shown !== 'test' && <button type="button" className="link-btn" onClick={() => setView('test')}>View user testing</button>}
         </div></div>}
+        {v.pages && shown !== 'next' && <PagesWaiting pages={v.pages} onView={() => setView('next')} />}
         {shown !== 'history' && shown !== 'flags' && <>
           <p className="rel-guide">{guidance[shown]}</p>
+          {shown === 'next' && v.pages && <PageChangesPanel team={team} pages={v.pages} canAdmin={v.can_admin} approvers={v.settings.page_approvers || []} onChanged={load} />}
           {shown === 'test' && v.can_test && (v.epics || []).length > 0 && <div className="rel-handover">
             <button type="button" className="btn sm" onClick={() => setHandOver(true)}><Icon name="users" size={14} />Hand over an epic…</button>
             <span className="muted small">Sends all the epic’s done issues to the testers’ list at once.</span>

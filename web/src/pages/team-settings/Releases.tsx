@@ -1,7 +1,7 @@
 // Team settings → Releases: switch release tracking on, which repository's
 // releases are production pushes, the Slack channel for the release message,
 // who ticks "Users told", past releases, and the team's clients.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
@@ -43,6 +43,7 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
   const members = (team.members || []).filter(m => m.role !== 'guest')
   const announcers = new Set(st.announcers)
   const testers = new Set(st.testers || [])
+  const approvers = new Set(st.page_approvers || [])
   const readPast = async () => {
     setImporting(true)
     try {
@@ -126,6 +127,16 @@ export function ReleasesTab({ team, admin, canWrite }: TabProps) {
       {st.enabled && <FlagEnvs teamKey={team.key} admin={admin} envs={st.flag_envs || []} ready={!!st.repo && hasToken}
         onSave={async envs => { await save({ flag_envs: envs }, envs.length ? 'Saved: the flags are read now' : 'Feature flags are off') }} />}
 
+      {st.enabled && st.page_file !== undefined && <PageSettings admin={admin} file={st.page_file} ready={!!st.repo && hasToken} onSave={f => save({ page_file: f }, f ? 'Saved: page changes show on Next release' : 'Page changes are off')}>
+        <Field label="Who gives the OK" help="One of them is enough. Nobody chosen = the team’s admins.">
+          <div className="chips">
+            {members.map(m => <button key={m.id} type="button" disabled={!admin} className={`chip ${approvers.has(m.id) ? 'active' : ''}`}
+              onClick={() => save({ page_approvers: approvers.has(m.id) ? (st.page_approvers || []).filter(x => x !== m.id) : [...(st.page_approvers || []), m.id] })}>
+              <PersonAvatar person={m} size={16} />{personName(m)}{approvers.has(m.id) && <Icon name="check" size={12} />}</button>)}
+          </div>
+        </Field>
+      </PageSettings>}
+
       {st.enabled && admin && <Section title="Past releases" sub="Read the repository’s last releases from GitHub, so the history and “live on prod” are there from day one. Nothing is posted in Slack.">
         <div className="row wrap">
           <Select value={count} onChange={setCount} label="How many" options={[3, 5, 10, 20, 30].map(n => ({ value: n, label: `Last ${n} releases` }))} />
@@ -200,6 +211,27 @@ function TestStepsSettings({ teamKey, admin, testers }: { teamKey: string; admin
           {admin && guide !== null && guide !== st.guide && <div className="row mt"><span className="spacer" /><button type="button" className="btn sm" onClick={() => setGuide(null)}>Cancel</button>
             <button type="button" className="btn primary sm" onClick={async () => { await save({ guide: guideValue }, 'Saved: the next test steps use it'); setGuide(null) }}>Save</button></div>}
         </Field>
+      </div>
+    </Section>
+  )
+}
+
+/** Page changes: the file the app's menu is written in, and who gives the OK. */
+function PageSettings({ admin, file, ready, onSave, children }: { admin: boolean; file: string; ready: boolean; onSave: (file: string) => Promise<void>; children: ReactNode }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const value = draft ?? file
+  return (
+    <Section title="Page changes" sub="So the app’s menu doesn’t grow by itself: Next release lists every page it adds, renames, moves or removes, with who sees it, and warns until someone gives the OK. It is a warning only; it doesn’t stop a release.">
+      <div className="stack">
+        <Field label="Menu file" help="The file in the production repository where the app’s menu is written (TypeScript or JavaScript, one entry per page with its id and label). It is compared between the last release and the development branch. Empty = off.">
+          <div className="row">
+            <input value={value} onChange={e => setDraft(e.target.value)} placeholder="apps/web/src/nav-config.ts" disabled={!admin} spellCheck={false} />
+            {admin && draft !== null && draft.trim() !== file && <button type="button" className="btn sm primary" onClick={async () => { await onSave(draft.trim()); setDraft(null) }}>Save</button>}
+          </div>
+          {!ready && <div className="muted small mt">Needs the repository and a GitHub token first.</div>}
+        </Field>
+        {file && children}
+        {file && <div className="muted xsmall">A pull request can say it too, in its description: <code>New page: Open items, everyone</code> or <code>New page: Costs, admins</code>. If that and the menu don’t match, the change gets a warning.</div>}
       </div>
     </Section>
   )
