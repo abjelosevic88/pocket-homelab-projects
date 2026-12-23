@@ -18,7 +18,7 @@ import { AskButton } from './AskButton'
 import { AppChat } from './AppChat'
 import { keyLabel, useChatKey } from '../lib/chat-key'
 import { IssueTabs } from './IssueTabs'
-import { reopenTab } from '../lib/tabs'
+import { reopenTab, setTabPrefixes } from '../lib/tabs'
 import { goInApp, hubRoute, inAppPath } from '../lib/follow'
 
 const SIDEBAR_KEY = 'pp-sidebar'
@@ -143,7 +143,7 @@ export default function Layout() {
     return () => { window.removeEventListener('pocket-app-ready', register); target?.handle?.({}) }
   }, [])
   useEffect(() => { if (drawer) setSidebarOpen(false) }, [loc.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setKnownKeys(app.teams.flatMap(t => [t.key, ...(t.letters || []).map(l => l.letters)])) }, [app.teams])
+  useEffect(() => { setKnownKeys(app.teams.flatMap(t => [t.key, ...(t.letters || []).map(l => l.letters)])); setTabPrefixes(app.teams) }, [app.teams])
 
   const [palette, setPalette] = useState(false)
   const [shortcuts, setShortcuts] = useState(false)

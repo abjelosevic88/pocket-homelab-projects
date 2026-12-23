@@ -85,24 +85,28 @@ export function LettersDialog({ team, project, onClose, onSaved }: {
   )
 }
 
-/** The project's letters in each of its teams, as buttons that open the dialog (the project page). */
+/** The project's letters in each of its teams: a row of the project page's Properties, changed by a click like the rows around it. */
 export function ProjectLetters({ project, canEdit }: { project: { id: number; name: string; team_ids: number[] }; canEdit: boolean }) {
   const app = useApp()
   const [edit, setEdit] = useState<Team | null>(null)
   const teams = project.team_ids.map(id => app.team(id)).filter((t): t is Team => !!t && !!t.letters)
   if (!teams.length) return null
+  const many = teams.length > 1
   return (
-    <div className="prop-row top">
-      <span className="prop-label" title="Short letters in front of its issues’ numbers instead of the team key">Letters</span>
-      <div className="prop-people">
+    <div className={`prop-row ${many ? 'top' : ''}`}>
+      <span className="prop-label">Letters</span>
+      <div className="prop-letters">
         {teams.map(t => {
           const l = lettersOf(t, project.id)
           const can = canEdit && app.canEdit(t.id)
-          return <button key={t.id} type="button" className="person-pill letters-pill" disabled={!can} onClick={() => setEdit(t)}
-            title={l ? `Its issues in ${t.name} read ${l}-12 instead of ${t.key}-12` : `Its issues in ${t.name} start with ${t.key}`}>
+          const what = l ? `Its issues${many ? ` in ${t.name}` : ''} read ${l}-12 instead of ${t.key}-12` : `Its issues${many ? ` in ${t.name}` : ''} start with ${t.key}`
+          const body = <>
             {l ? <span className="ui-key">{l}</span> : <span className="faint">{can ? 'Set letters' : t.key}</span>}
-            {teams.length > 1 && <span className="faint xsmall">{t.name}</span>}
-          </button>
+            {many && <span className="faint small ellipsis">{t.name}</span>}
+          </>
+          return can
+            ? <button key={t.id} type="button" className="prop-val" title={`${what}. Click to change.`} onClick={() => setEdit(t)}>{body}</button>
+            : <span key={t.id} className="prop-val static" title={what}>{body}</span>
         })}
       </div>
       {edit && <LettersDialog team={edit} project={project} onClose={() => setEdit(null)} />}

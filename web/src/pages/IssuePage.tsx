@@ -28,7 +28,7 @@ import { Attachments, Contacts, EpicIssues, IssueNotes, Relations, SharedNotes, 
 import { EpicBadge } from '../components/IssueRow'
 import { sharedNoteURL } from './SharedNotePage'
 import { type DockTab, IssueDock, newDockKey } from '../components/issue/IssueDock'
-import { openTab, setTabDocks, tabDocks, tabOf } from '../lib/tabs'
+import { openTab, setTabDocks, tabDocks, tabOf, tabsFollow } from '../lib/tabs'
 import { IssueDeploy, useIssueDeploy } from '../components/issue/Deploy'
 import { copyIssueForAI } from '../lib/issue-copy'
 import { StickyNote } from '../components/issue/StickyNote'
@@ -79,7 +79,7 @@ export default function IssuePage() {
     setDocks(list)
     setActiveDock(list[Math.min(saved.active, list.length - 1)]?.key || '')
   }, [ref]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (d && !mobile) openTab(d.identifier, d.title, d.state_type, d.sticky) }, [d?.identifier, d?.title, d?.state_type, d?.sticky?.body, d?.sticky?.color, mobile]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (d && !mobile) { tabsFollow([d]); openTab(d.identifier, d.title, d.state_type, d.sticky) } }, [d?.identifier, d?.title, d?.state_type, d?.sticky?.body, d?.sticky?.color, mobile]) // eslint-disable-line react-hooks/exhaustive-deps
   const [noteEdit, setNoteEdit] = useState(false)
   useEffect(() => setNoteEdit(false), [ref])
   useEffect(() => {

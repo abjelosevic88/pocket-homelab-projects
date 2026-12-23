@@ -10,6 +10,7 @@ import type { PointerEvent } from 'react'
 import { api, BASE, V1 } from './api'
 import { onChange } from './app-context'
 import type { Issue, IssueDetail, IssueRef } from './types'
+import { tabsFollow } from './tabs'
 
 const FULL = 50
 const ROWS = 4000 // keys: an issue's identifier and its id
@@ -57,6 +58,7 @@ export function knownIssue(ref: string): Issue | IssueRef | undefined { return r
 /** Remembers the rows a list fetched. A short reference (a parent, a relation,
  *  a notification's issue) doesn't drop the labels a fuller row had. */
 export function rememberIssues(list: (Issue | IssueRef | null | undefined)[]) {
+  tabsFollow(list)
   for (const i of list) {
     if (!i?.identifier) continue
     const had = rows.get(key(i.identifier))
