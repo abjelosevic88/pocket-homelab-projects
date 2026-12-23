@@ -83,6 +83,17 @@ func TestTicketLetters(t *testing.T) {
 	if ids := s.teamIdents(webTeam, "ch-3-inbox fixes WEB-1 and OPS-9 and XX-2"); strings.Join(ids, ",") != "CH-3,WEB-1" {
 		t.Fatalf("identifiers in a branch and a message: %v", ids)
 	}
+	// in a branch or a pull request, letters count only for an issue that goes by them:
+	// "ch-1" is not issue 1 just because the team has letters CH
+	if is := s.issueOfTeam(t.Context(), webTeam, "CH-3"); is == nil || is.ID != a.ID {
+		t.Fatal("ch-3 in a branch is not the epic's issue")
+	}
+	if is := s.issueOfTeam(t.Context(), webTeam, "WEB-3"); is == nil || is.ID != a.ID {
+		t.Fatal("web-3 in a branch is not the issue")
+	}
+	if is := s.issueOfTeam(t.Context(), webTeam, "CH-1"); is != nil {
+		t.Fatalf("ch-1 in a branch became %s", is.Identifier)
+	}
 
 	// letters are one team's: nobody else's letters, nobody's key
 	var other, second store.Issue
@@ -136,6 +147,13 @@ func TestTicketLetters(t *testing.T) {
 	if got.ID != sub.ID || got.Identifier != "WEB-4" {
 		t.Fatalf("sub-issue after its parent left: %q", got.Identifier)
 	}
+	// a branch made while it was CH-3, or CH-4 for the sub-issue, still means them
+	if is := s.issueOfTeam(t.Context(), webTeam, "ch-3"); is == nil || is.ID != a.ID {
+		t.Fatal("the old letters in a branch no longer mean the issue")
+	}
+	if is := s.issueOfTeam(t.Context(), webTeam, "ch-4"); is == nil || is.ID != sub.ID {
+		t.Fatal("the old letters in a branch no longer mean the sub-issue")
+	}
 	alex.do("PATCH", "/api/v1/issues/WF-3", map[string]any{"epic_id": epic.ID}, 200, &got)
 
 	// new letters for the epic: the old ones stay the team's and keep opening its issues
@@ -146,6 +164,9 @@ func TestTicketLetters(t *testing.T) {
 	alex.do("GET", "/api/v1/issues/CH-3", nil, 200, &got)
 	if got.ID != a.ID || got.Identifier != "CHE-3" {
 		t.Fatalf("old letters: %d %q", got.ID, got.Identifier)
+	}
+	if is := s.issueOfTeam(t.Context(), webTeam, "CH-2"); is == nil || is.ID != epic.ID {
+		t.Fatal("the epic's old letters in a branch no longer mean it")
 	}
 	alex.do("POST", "/api/v1/issues", planned(map[string]any{"team_id": ops.ID, "title": "Checkout", "is_epic": true, "letters": "CH"}), 409, nil) // still Web's
 	alex.do("POST", "/api/v1/issues", planned(map[string]any{"team_id": web.ID, "title": "Second", "is_epic": true, "letters": "CH", "project_id": p.ID}), 201, &second)

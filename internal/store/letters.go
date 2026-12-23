@@ -197,6 +197,9 @@ func (s *Store) setLetters(ctx context.Context, teamID int64, epicID, projectID 
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if err := rememberIdents(ctx, tx, `i.team_id = ?`, teamID); err != nil {
+		return err
+	}
 	// let go of what it had
 	if epicID != nil {
 		_, err = tx.ExecContext(ctx, `UPDATE ticket_letters SET epic_id = NULL WHERE epic_id = ?`, *epicID)
@@ -260,4 +263,38 @@ func (s *Store) keyIsLetters(ctx context.Context, key string) bool {
 	var n int
 	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(1) FROM ticket_letters WHERE letters = ?`, key).Scan(&n)
 	return n > 0
+}
+
+// rememberIdents keeps what the issues `where` selects (alias i) read now as
+// former identifiers, before their letters change. The key and number always
+// open an issue, so only identifiers with letters need keeping.
+func rememberIdents(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
+	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO issue_aliases (identifier, issue_id)
+		SELECT `+identSQL("i", "t")+`, i.id FROM issues i JOIN teams t ON t.id = i.team_id
+		WHERE `+where+` AND `+PrefixSQL("i", "t")+` <> t.key`, args...)
+	return err
+}
+
+// IssueIDInText resolves an identifier someone or something wrote in free
+// text (a branch name, a commit, a pull request's title). There letters
+// count only for an issue that goes or went by them: "demo-2" in a branch
+// is not issue 2 of the team that has an epic with the letters DEMO. The
+// team's key and former identifiers count as always.
+func (s *Store) IssueIDInText(ctx context.Context, ident string) (int64, error) {
+	id, err := s.IssueIDByIdentifier(ctx, ident)
+	if err != nil {
+		return 0, err
+	}
+	written := strings.ToUpper(strings.TrimSpace(ident))
+	var n int
+	err = s.DB.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(1) FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ?1 AND (t.key || '-' || i.number = ?2 OR `+identSQL("i", "t")+` = ?2))
+		+ (SELECT COUNT(1) FROM issue_aliases WHERE identifier = ?2 AND issue_id = ?1)`, id, written).Scan(&n)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, ErrNotFound
+	}
+	return id, nil
 }
