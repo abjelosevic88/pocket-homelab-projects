@@ -26,6 +26,7 @@ import { currentOf, elapsedSecs, useTick, useTimer } from '../lib/timer'
 import { IssueActivity, type ActivityHandle } from '../components/issue/IssueActivity'
 import { Attachments, Contacts, EpicIssues, IssueNotes, Relations, SharedNotes, SubIssues, useUploader } from '../components/issue/IssueSections'
 import { EpicBadge } from '../components/IssueRow'
+import { LettersDialog } from '../components/Letters'
 import { sharedNoteURL } from './SharedNotePage'
 import { type DockTab, IssueDock, newDockKey } from '../components/issue/IssueDock'
 import { openTab, setTabDocks, tabDocks, tabOf } from '../lib/tabs'
@@ -260,7 +261,7 @@ export default function IssuePage() {
             <Link to={`/team/${team.key}/issues`}><TeamMark team={team} size={16} />{team.name}</Link>
             {d.epic && <><Icon name="chevron-right" size={13} className="faint" /><Link to={`/issue/${d.epic.identifier}`} title={`Epic: ${d.epic.title}`}><Icon name="epic" size={13} className="epic-mark" /><span className="ident">{d.epic.identifier}</span><span className="ellipsis hide-mobile" style={{ maxWidth: 240 }}>{d.epic.title}</span></Link></>}
             {d.parent && <><Icon name="chevron-right" size={13} className="faint" /><Link to={`/issue/${d.parent.identifier}`} title={d.parent.title}><StatusIcon state={app.state(d.parent.state_id)} size={13} /><span className="ident">{d.parent.identifier}</span><span className="ellipsis hide-mobile" style={{ maxWidth: 240 }}>{d.parent.title}</span></Link></>}
-            <Icon name="chevron-right" size={13} className="faint" /><span className="ident">{d.identifier}</span>
+            <Icon name="chevron-right" size={13} className="faint" /><span className="ident" title={d.identifier !== `${team.key}-${d.number}` ? `Also ${team.key}-${d.number}: the number is ${team.name}’s, the letters are its epic’s or project’s` : undefined}>{d.identifier}</span>
             {d.is_epic && <EpicBadge issue={d} />}
             <span className="spacer" style={{ flex: 1 }} />
             {!d.deleted_at && <CodeButton issue={d} code={code} onStarted={() => { load(); code.reload() }} breakdown={canEdit ? () => breakdownRef.current?.() : undefined} />}
@@ -445,6 +446,10 @@ function usePropValues(issue: IssueDetail) {
 
 function Properties({ issue, canEdit, onOpen }: { issue: IssueDetail; canEdit: boolean; onOpen: (p: SideProp, el?: Element) => void }) {
   const { app, state, project, cycle, ms, assignee, team, progress } = usePropValues(issue)
+  // an epic's own ticket letters ("CH": its issues read CH-12, not WEB-12)
+  const [lettersOpen, setLettersOpen] = useState(false)
+  const ownTeam = app.team(issue.team_id)
+  const hasLetters = issue.is_epic && !!ownTeam?.letters && ownTeam.key === team?.key
   // open = a link to what the row points at (the epic, the parent), shown
   // beside the value so the picker stays one click and opening is another.
   const row = (p: SideProp, label: string, value: React.ReactNode, empty = false, cls = '', open?: { to: string; title: string }) => (
@@ -464,6 +469,10 @@ function Properties({ issue, canEdit, onOpen }: { issue: IssueDetail; canEdit: b
       {team && fieldOn(team, 'estimate') && row('estimate', 'Estimate', <><Icon name="triangle" size={13} />{issue.estimate !== null ? estimateLabel(team.estimate_scale, issue.estimate) + (team.estimate_scale !== 'tshirt' ? ' points' : '') : 'No estimate'}</>, issue.estimate === null)}
       {fieldOn(team, 'due') && row('due', 'Due date', issue.due_date ? <DueChip due={issue.due_date} done={isDone(issue.state_type)} /> : <><Icon name="calendar" size={14} />No due date</>, !issue.due_date)}
       {!issue.is_epic && (issue.epic || app.epics.some(e => e.team_id === issue.team_id)) && row('epic', 'Epic', issue.epic ? <><Icon name="epic" size={13} className="epic-mark" /><span className="ellipsis">{issue.epic.title}</span></> : <><Icon name="epic" size={13} />No epic</>, !issue.epic, '', issue.epic ? { to: `/issue/${issue.epic.identifier}`, title: `Open epic ${issue.epic.identifier}` } : undefined)}
+      {hasLetters && <div className="ip-prop"><span className="lbl">Letters</span>
+        <button type="button" className={`ip-val ${issue.letters ? '' : 'is-empty'}`} disabled={!canEdit} title={issue.letters ? `Its issues read ${issue.letters}-12 instead of ${ownTeam!.key}-12` : `Short letters for this epic’s issues instead of ${ownTeam!.key}`}
+          onClick={() => setLettersOpen(true)}>{issue.letters ? <span className="ui-key">{issue.letters}</span> : <><Icon name="tag" size={14} />Set letters</>}</button></div>}
+      {lettersOpen && ownTeam && <LettersDialog team={ownTeam} epic={{ id: issue.id, title: issue.title }} onClose={() => setLettersOpen(false)} />}
       {!issue.is_epic && row('parent', 'Parent', issue.parent ? <><StatusIcon state={app.state(issue.parent.state_id)} size={13} /><span className="ellipsis">{issue.parent.identifier} {issue.parent.title}</span></> : <><Icon name="subtasks" size={14} />No parent</>, !issue.parent, '', issue.parent ? { to: `/issue/${issue.parent.identifier}`, title: `Open ${issue.parent.identifier}` } : undefined)}
     </div>
   )

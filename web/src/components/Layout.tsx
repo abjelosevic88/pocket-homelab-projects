@@ -143,7 +143,7 @@ export default function Layout() {
     return () => { window.removeEventListener('pocket-app-ready', register); target?.handle?.({}) }
   }, [])
   useEffect(() => { if (drawer) setSidebarOpen(false) }, [loc.pathname]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setKnownKeys(app.teams.map(t => t.key)) }, [app.teams])
+  useEffect(() => { setKnownKeys(app.teams.flatMap(t => [t.key, ...(t.letters || []).map(l => l.letters)])) }, [app.teams])
 
   const [palette, setPalette] = useState(false)
   const [shortcuts, setShortcuts] = useState(false)

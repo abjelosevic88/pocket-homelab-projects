@@ -862,8 +862,8 @@ func declaredFlag(prs []string, tokens map[string]*prTokens) string {
 // their epic's. The Feature flags panel lists them with the flag.
 func (s *Server) flagOpenIssues(ctx context.Context, teamID int64, rows map[int64]*shipRow) map[int64]*shipRow {
 	out := map[int64]*shipRow{}
-	r, err := s.store.DB.QueryContext(ctx, `SELECT i.id, t.key, i.number, i.title, ws.type, ws.name, i.assignee_id, e.id,
-		CASE WHEN e.id IS NULL THEN '' ELSE t.key || '-' || e.number END, COALESCE(e.title, ''), COALESCE(sh.flag_mode, ''), COALESCE(sh.flag, '')
+	r, err := s.store.DB.QueryContext(ctx, `SELECT i.id, `+store.PrefixSQL("i", "t")+`, i.number, i.title, ws.type, ws.name, i.assignee_id, e.id,
+		CASE WHEN e.id IS NULL THEN '' ELSE `+store.IdentSQL("e", "t")+` END, COALESCE(e.title, ''), COALESCE(sh.flag_mode, ''), COALESCE(sh.flag, '')
 		FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id
 		LEFT JOIN issue_ship sh ON sh.issue_id = i.id
 		LEFT JOIN issues e ON e.id = i.epic_id AND e.team_id = i.team_id AND e.is_epic = 1 AND e.deleted_at IS NULL

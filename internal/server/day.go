@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abjelosevic88/pocket-homelab-projects/internal/store"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -143,7 +144,7 @@ func (s *Server) dayWork(ctx context.Context, r *http.Request, uid int64, teams 
 			var num int64
 			var pid sql.NullInt64
 			var pname sql.NullString
-			err := s.store.DB.QueryRowContext(ctx, `SELECT i.title, i.number, t.key, t.name, ws.name, ws.type, i.project_id, p.name
+			err := s.store.DB.QueryRowContext(ctx, `SELECT i.title, i.number, `+store.PrefixSQL("i", "t")+`, t.name, ws.name, ws.type, i.project_id, p.name
 				FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id LEFT JOIN projects p ON p.id = i.project_id
 				WHERE i.id = ? AND i.deleted_at IS NULL AND i.team_id IN (`+allowed+`)`, append([]any{id}, teamArgs...)...).
 				Scan(&title, &num, &key, &team, &state, &stype, &pid, &pname)

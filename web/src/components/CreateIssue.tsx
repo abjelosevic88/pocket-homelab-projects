@@ -57,7 +57,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
     epic_id: defaults.epic_id ?? null, is_epic: !!defaults.is_epic,
   })
   // An epic's plan: every epic has Done when, a start and a target launch date (ATH-976)
-  const [plan, setPlan] = useState<{ done_when: string; start_date: string; launch_date: string; user_testing?: boolean }>({ done_when: '', start_date: app.boot?.today || '', launch_date: '' })
+  const [plan, setPlan] = useState<{ done_when: string; start_date: string; launch_date: string; user_testing?: boolean; letters?: string }>({ done_when: '', start_date: app.boot?.today || '', launch_date: '' })
   // The team's default assignee (Team settings → General) fills an untouched assignee
   const teamDefaultAssignee = (): number | null => {
     const v = team?.default_assignee || 'creator'
@@ -216,7 +216,7 @@ export function CreateIssueModal({ defaults, onClose }: { defaults: IssueDefault
       </div>
       {d.is_epic && <div className="ci-epic">
         <div className="ci-epic-cap">Every epic has a project, a lead, Done when and two dates</div>
-        <EpicFields teamId={teamId} people={false} today={app.boot?.today || ''} value={{ ...plan, project_id: d.project_id || 0, assignee_id: d.assignee_id || 0 }} onChange={p => setPlan(x => ({ ...x, ...p }))} />
+        <EpicFields teamId={teamId} people={false} today={app.boot?.today || ''} title={d.title} value={{ ...plan, project_id: d.project_id || 0, assignee_id: d.assignee_id || 0 }} onChange={p => setPlan(x => ({ ...x, ...p }))} />
       </div>}
       <div className="ci-foot">
         <button type="button" className="btn ghost sm" onClick={writeWithAI} disabled={ai} title="Pocket AI writes a description with acceptance criteria"><Icon name="sparkles" size={14} />{ai ? 'Writing…' : 'Write with AI'}</button>

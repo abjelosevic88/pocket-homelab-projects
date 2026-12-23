@@ -225,7 +225,7 @@ function NewEpic({ project, onClose, onMade }: { project?: number; onClose: () =
       <div className="rm-form">
         <Field label="Name"><input autoFocus value={title} placeholder="An outcome, e.g. Meetings launched" onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') make() }} /></Field>
         {teams.length > 1 && <Field label="Team"><Select value={team} onChange={v => { setTeam(v); setF(x => ({ ...x, project_id: 0 })) }} options={teams.map(t => ({ value: t.id, label: t.name }))} /></Field>}
-        <EpicFields teamId={team} today={today} value={f} onChange={p => setF(x => ({ ...x, ...p }))} />
+        <EpicFields teamId={team} today={today} title={title} value={f} onChange={p => setF(x => ({ ...x, ...p }))} />
       </div>
     </Modal>
   )

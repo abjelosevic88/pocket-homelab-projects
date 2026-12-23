@@ -64,6 +64,7 @@ func (s *Server) fillTeam(ctx context.Context, t *store.Team) {
 	t.Counts = s.store.TeamCounts(ctx, t.ID)
 	t.NotesFolder = s.store.TeamNotesFolder(ctx, t.ID)
 	t.ReleasesOn = s.releasesOn(ctx, t.ID)
+	t.Letters, _ = s.store.TeamLetters(ctx, t.ID)
 }
 
 func (s *Server) handleListTeams(w http.ResponseWriter, r *http.Request) {
@@ -276,7 +277,7 @@ func (s *Server) suggestKey(ctx context.Context, name string) string {
 	}
 	key := base
 	for i := 2; i < 100; i++ {
-		if _, err := s.store.GetTeamByKey(ctx, key); err != nil {
+		if !s.store.LettersInUse(ctx, key) { // no team's key, no epic's or project's letters
 			return key
 		}
 		key = base + strconv.Itoa(i)
@@ -346,11 +347,7 @@ func (s *Server) handlePatchTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if !strings.EqualFold(oldKey, t.Key) {
 		_ = s.store.RecordKeyAliases(ctx, t.ID, oldKey)
-		// Re-index identifiers.
-		list, _, _ := s.store.ListIssues(ctx, store.IssueFilter{TeamIDs: []int64{t.ID}, AllowedTeamIDs: []int64{t.ID}, Archived: "include", Limit: 5000, Snoozed: "include"})
-		for _, is := range list {
-			_, _ = s.store.DB.ExecContext(ctx, `UPDATE issues_fts SET ident = ? WHERE rowid = ?`, is.Identifier, is.ID)
-		}
+		_ = s.store.ReindexIdentifiers(ctx, t.ID)
 	}
 	if t.CyclesEnabled {
 		_, _ = s.store.PlanCycles(ctx, t, s.boxToday())

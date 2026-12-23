@@ -246,6 +246,9 @@ func (s *Store) CreateTeam(ctx context.Context, t *Team, preset TeamPreset, crea
 	if !TeamKeyRe.MatchString(t.Key) {
 		return errors.New("the key is 1–7 letters or digits and starts with a letter")
 	}
+	if s.keyIsLetters(ctx, t.Key) {
+		return ErrKeyIsLetters
+	}
 	if t.Color == "" {
 		t.Color = "#5e6ad2"
 	}
@@ -333,6 +336,9 @@ func (s *Store) UpdateTeam(ctx context.Context, t *Team) error {
 	t.Key = strings.ToUpper(strings.TrimSpace(t.Key))
 	if !TeamKeyRe.MatchString(t.Key) {
 		return errors.New("the key is 1–7 letters or digits and starts with a letter")
+	}
+	if s.keyIsLetters(ctx, t.Key) {
+		return ErrKeyIsLetters
 	}
 	_, err := s.DB.ExecContext(ctx, `UPDATE teams SET key = ?, name = ?, description = ?, color = ?, icon = ?, triage_enabled = ?, cycles_enabled = ?,
 		cycle_weeks = ?, cycle_start_day = ?, cycle_cooldown_weeks = ?, cycle_upcoming = ?, cycle_rollover = ?, estimate_scale = ?,

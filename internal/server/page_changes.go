@@ -181,7 +181,7 @@ func (s *Server) withPageOKs(ctx context.Context, team *store.Team, c *pageChang
 	issues := map[int64]pageI{}
 	for _, id := range s.matchMerges(ctx, team, prs, nil) {
 		var i pageI
-		if s.store.DB.QueryRowContext(ctx, `SELECT t.key || '-' || i.number, i.title FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ? AND i.team_id = ? AND i.deleted_at IS NULL`, id, team.ID).Scan(&i.Identifier, &i.Title) == nil {
+		if s.store.DB.QueryRowContext(ctx, `SELECT `+store.IdentSQL("i", "t")+`, i.title FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ? AND i.team_id = ? AND i.deleted_at IS NULL`, id, team.ID).Scan(&i.Identifier, &i.Title) == nil {
 			issues[id] = i
 		}
 	}

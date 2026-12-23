@@ -46,7 +46,7 @@ func (s *Store) Search(ctx context.Context, teamIDs []int64, q string, limit int
 		out = append(out, h)
 	}
 	rows.Close()
-	rows, err = s.DB.QueryContext(ctx, `SELECT d.id, i.id, t.key || '-' || i.number, d.title, snippet(issue_docs_fts, 1, '', '', '…', 12) FROM issue_docs_fts
+	rows, err = s.DB.QueryContext(ctx, `SELECT d.id, i.id, `+identSQL("i", "t")+`, d.title, snippet(issue_docs_fts, 1, '', '', '…', 12) FROM issue_docs_fts
 		JOIN issue_docs d ON d.id = issue_docs_fts.rowid JOIN issues i ON i.id = d.issue_id JOIN teams t ON t.id = i.team_id
 		WHERE issue_docs_fts MATCH ? AND i.deleted_at IS NULL AND i.team_id IN (`+tq+`) ORDER BY rank LIMIT ?`,
 		append(append([]any{m}, targs...), limit)...)
@@ -81,7 +81,7 @@ func (s *Store) Search(ctx context.Context, teamIDs []int64, q string, limit int
 		out = append(out, h)
 	}
 	rows.Close()
-	rows, err = s.DB.QueryContext(ctx, `SELECT c.id, i.id, t.key || '-' || i.number, i.title, snippet(comments_fts, 0, '', '', '…', 14) FROM comments_fts
+	rows, err = s.DB.QueryContext(ctx, `SELECT c.id, i.id, `+identSQL("i", "t")+`, i.title, snippet(comments_fts, 0, '', '', '…', 14) FROM comments_fts
 		JOIN comments c ON c.id = comments_fts.rowid JOIN issues i ON i.id = c.issue_id JOIN teams t ON t.id = i.team_id
 		WHERE comments_fts MATCH ? AND c.deleted_at IS NULL AND i.deleted_at IS NULL AND i.team_id IN (`+tq+`) ORDER BY rank LIMIT ?`,
 		append(append([]any{m}, targs...), limit)...)

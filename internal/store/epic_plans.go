@@ -181,7 +181,7 @@ func (s *Store) RoadmapEpics(ctx context.Context, teamIDs []int64, only int64) (
 	count := func(types string) string {
 		return `(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL AND cs.type IN (` + types + `))`
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, t.key, i.number, i.title, i.team_id, i.project_id, i.assignee_id, i.state_id, ws.type,
+	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, `+PrefixSQL("i", "t")+`, i.number, i.title, i.team_id, i.project_id, i.assignee_id, i.state_id, ws.type,
 		`+count(`'triage','backlog','unstarted'`)+`, `+count(`'started'`)+`, `+count(`'completed','canceled'`)+`, `+planCols+`
 		FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id`+planJoins+`
 		WHERE i.is_epic = 1 AND i.deleted_at IS NULL AND t.archived_at IS NULL AND i.team_id IN (`+q+`)`+cond+` ORDER BY t.key, i.number`, args...)

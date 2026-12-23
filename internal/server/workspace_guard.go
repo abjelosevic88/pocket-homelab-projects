@@ -218,9 +218,10 @@ func (s *Server) agentTarget(r *http.Request, u *store.User, own, said string, r
 	// where each key exists among the person's workspaces
 	where := map[string][]string{}
 	mine, _ := s.store.ListTeams(ctx, u.ID)
-	for _, t := range mine {
-		k := strings.ToUpper(t.Key)
-		where[k] = append(where[k], own)
+	for i := range mine {
+		for _, k := range s.store.TeamPrefixes(ctx, &mine[i]) { // its key and the letters of its epics and projects
+			where[k] = append(where[k], own)
+		}
 	}
 	for i := range remotes {
 		ks := remotes[i].TeamKeys
@@ -260,7 +261,10 @@ func (s *Server) agentTarget(r *http.Request, u *store.User, own, said string, r
 // remembers them; "" when it can't be reached.
 func (s *Server) remoteTeamKeys(ctx context.Context, rem *store.Remote) string {
 	var there []struct {
-		Key string `json:"key"`
+		Key     string `json:"key"`
+		Letters []struct {
+			Letters string `json:"letters"`
+		} `json:"letters"`
 	}
 	if err := s.remoteCall(ctx, rem, http.MethodGet, "/api/v1/teams", nil, &there); err != nil {
 		return ""
@@ -268,6 +272,9 @@ func (s *Server) remoteTeamKeys(ctx context.Context, rem *store.Remote) string {
 	keys := []string{}
 	for _, t := range there {
 		keys = append(keys, strings.ToUpper(t.Key))
+		for _, l := range t.Letters { // issues there also go by their epic's or project's letters
+			keys = append(keys, strings.ToUpper(l.Letters))
+		}
 	}
 	joined := strings.Join(keys, ",")
 	if joined != rem.TeamKeys {
@@ -303,8 +310,10 @@ func (s *Server) sameTeamKeys(ctx context.Context, rem *store.Remote) []string {
 	there := s.remoteTeamKeys(ctx, rem)
 	mine, _ := s.store.ListTeams(ctx, rem.UserID)
 	keys := map[string]bool{}
-	for _, t := range mine {
-		keys[strings.ToUpper(t.Key)] = true
+	for i := range mine {
+		for _, k := range s.store.TeamPrefixes(ctx, &mine[i]) {
+			keys[k] = true
+		}
 	}
 	out := []string{}
 	for _, k := range strings.Split(there, ",") {
