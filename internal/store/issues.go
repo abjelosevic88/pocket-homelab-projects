@@ -62,7 +62,6 @@ var issueSelect = `SELECT i.id, i.team_id, i.number, ` + PrefixSQL("i", "t") + `
 	(SELECT COUNT(1) FROM issues c WHERE c.parent_id = i.id AND c.deleted_at IS NULL),
 	(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.parent_id = i.id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled')),
 	i.is_epic, CASE WHEN e.id IS NULL THEN NULL ELSE i.epic_id END, COALESCE(e.number, 0), COALESCE(e.title, ''), ` + PrefixSQL("e", "t") + `,
-	COALESCE((SELECT tl.letters FROM ticket_letters tl WHERE tl.epic_id = i.id AND tl.team_id = i.team_id AND i.is_epic = 1), ''),
 	CASE WHEN i.is_epic = 1 THEN (SELECT COUNT(1) FROM issues c WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL) ELSE 0 END,
 	CASE WHEN i.is_epic = 1 THEN (SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled')) ELSE 0 END,
 	(SELECT COUNT(1) FROM comments cm WHERE cm.issue_id = i.id AND cm.deleted_at IS NULL),
@@ -87,7 +86,7 @@ func scanIssue(row interface{ Scan(...any) error }) (*Issue, error) {
 	if err := row.Scan(&is.ID, &is.TeamID, &is.Number, &key, &is.Title, &is.Description, &is.StateID, &is.StateType, &is.Priority, &est,
 		&assignee, &creator, &project, &milestone, &cycle, &parent, &is.DueDate, &is.SortOrder, &is.SnoozedUntil, &is.SourceApp,
 		&is.SourceRef, &is.SourceURL, &is.CreatedAt, &is.UpdatedAt, &started, &completed, &canceled, &archived, &deleted,
-		&is.SubTotal, &is.SubDone, &is.IsEpic, &epic, &epicNumber, &is.EpicTitle, &epicKey, &is.Letters, &is.EpicTotal, &is.EpicDone, &is.Comments, &is.Attachments, &is.BlockedBy, &is.Blocking, &is.Subscribed); err != nil {
+		&is.SubTotal, &is.SubDone, &is.IsEpic, &epic, &epicNumber, &is.EpicTitle, &epicKey, &is.EpicTotal, &is.EpicDone, &is.Comments, &is.Attachments, &is.BlockedBy, &is.Blocking, &is.Subscribed); err != nil {
 		return nil, notFound(err)
 	}
 	is.Identifier = key + "-" + strconv.FormatInt(is.Number, 10)
@@ -516,7 +515,7 @@ func (s *Store) CreateIssue(ctx context.Context, is *Issue, actorID int64, actor
 	if err := indexIssue(ctx, tx, is); err != nil {
 		return err
 	}
-	// in an epic or a project with letters, they stand in front of its number
+	// in a project with letters, they stand in front of its number
 	_ = tx.QueryRowContext(ctx, `SELECT `+identSQL("i", "t")+` FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ?`, is.ID).Scan(&is.Identifier)
 	if is.ProjectID != nil {
 		if err := ensureProjectTeam(ctx, tx, *is.ProjectID, is.TeamID); err != nil {
@@ -583,9 +582,9 @@ func (s *Store) UpdateIssue(ctx context.Context, is *Issue, prevType string, his
 	if err := s.stampState(ctx, tx, is, prevType); err != nil {
 		return err
 	}
-	// what it and its sub-issues read now stays theirs: branches and pull
-	// requests name it after the issue moves to another epic or project
-	if err := rememberIdents(ctx, tx, `(i.id = ?1 OR i.parent_id = ?1 OR i.parent_id IN (SELECT id FROM issues WHERE parent_id = ?1))`, is.ID); err != nil {
+	// what it reads now stays its own: branches and pull requests name it
+	// after the issue moves to another project
+	if err := rememberIdents(ctx, tx, `i.id = ?`, is.ID); err != nil {
 		return err
 	}
 	is.UpdatedAt = Now()
@@ -643,12 +642,9 @@ func indexIssue(ctx context.Context, tx *sql.Tx, is *Issue) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM issues_fts WHERE rowid = ?`, is.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO issues_fts (rowid, ident, title, description) SELECT i.id, `+identSQL("i", "t")+`, ?, ?
-		FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ?`, is.Title, is.Description, is.ID); err != nil {
-		return err
-	}
-	// its sub-issues go by its epic's letters
-	return reindexIdents(ctx, tx, `SELECT id FROM issues WHERE parent_id = ?1 OR parent_id IN (SELECT id FROM issues WHERE parent_id = ?1)`, is.ID)
+	_, err := tx.ExecContext(ctx, `INSERT INTO issues_fts (rowid, ident, title, description) SELECT i.id, `+identSQL("i", "t")+`, ?, ?
+		FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ?`, is.Title, is.Description, is.ID)
+	return err
 }
 
 func ensureProjectTeam(ctx context.Context, tx *sql.Tx, projectID, teamID int64) error {

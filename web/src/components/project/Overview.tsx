@@ -1,5 +1,6 @@
 // The project overview: summary, description, progress, milestones,
 // resources, stakeholders, related notes and meetings, and the properties panel.
+import { ProjectLetters } from '../Letters'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../../lib/app-context'
@@ -143,6 +144,7 @@ function Properties({ p, save }: { p: ProjectDetail; save: Save }) {
         </div>
       </div>
       </>}
+      {!brief && <ProjectLetters project={p} canEdit={!!p.can_edit} />}
       {!brief && <Row label="Start" kind="start"><Icon name="calendar" size={14} className="muted" />{p.start_date ? shortDate(p.start_date) : <span className="faint">Not set</span>}</Row>}
       <Row label="Target" kind="target"><Icon name="target" size={14} className="muted" />{p.target_date ? <span className={!['completed', 'canceled'].includes(p.status) && p.target_date < (app.boot?.today || '') ? 'danger-text' : ''}>{shortDate(p.target_date)}</span> : <span className="faint">Not set</span>}</Row>
       <MiniTimeline p={p} today={app.boot?.today || ''} />

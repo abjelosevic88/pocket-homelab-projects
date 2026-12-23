@@ -16,7 +16,7 @@ import { Icon } from '../components/icons'
 // picture through Projects and opens in Pocket Draw.
 
 let knownKeys = new Set<string>()
-/** The team keys, and the letters of their epics and projects, whose identifiers become links (set by the app once teams load). */
+/** The team keys, and the letters of their projects, whose identifiers become links (set by the app once teams load). */
 export function setKnownKeys(keys: string[]) { knownKeys = new Set(keys.map(k => k.toUpperCase())) }
 
 /** Opens an in-app link in place (a shared note in the issue's panel); false = follow it as usual. */

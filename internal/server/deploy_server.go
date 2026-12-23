@@ -39,7 +39,7 @@ type branchIssues struct {
 
 func (s *Server) newBranchIssues(ctx context.Context, team *store.Team, uid int64) *branchIssues {
 	prs, _ := s.store.TeamPRBranches(ctx, team.ID)
-	prefixes := s.store.TeamPrefixes(ctx, team) // its key and the letters of its epics and projects
+	prefixes := s.store.TeamPrefixes(ctx, team) // its key and the letters of its projects
 	for i := range prefixes {
 		prefixes[i] = regexp.QuoteMeta(prefixes[i])
 	}

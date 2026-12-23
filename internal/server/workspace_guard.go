@@ -219,7 +219,7 @@ func (s *Server) agentTarget(r *http.Request, u *store.User, own, said string, r
 	where := map[string][]string{}
 	mine, _ := s.store.ListTeams(ctx, u.ID)
 	for i := range mine {
-		for _, k := range s.store.TeamPrefixes(ctx, &mine[i]) { // its key and the letters of its epics and projects
+		for _, k := range s.store.TeamPrefixes(ctx, &mine[i]) { // its key and the letters of its projects
 			where[k] = append(where[k], own)
 		}
 	}
@@ -272,7 +272,7 @@ func (s *Server) remoteTeamKeys(ctx context.Context, rem *store.Remote) string {
 	keys := []string{}
 	for _, t := range there {
 		keys = append(keys, strings.ToUpper(t.Key))
-		for _, l := range t.Letters { // issues there also go by their epic's or project's letters
+		for _, l := range t.Letters { // issues there also go by their project's letters
 			keys = append(keys, strings.ToUpper(l.Letters))
 		}
 	}

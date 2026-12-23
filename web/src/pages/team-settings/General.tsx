@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
@@ -157,37 +157,30 @@ function DeleteTeam({ teamKey, name, onClose }: { teamKey: string; name: string;
   )
 }
 
-// Ticket letters: an epic or a project can have its own short letters in
-// front of its issues' numbers instead of the team key.
+// Ticket letters: a project can have its own short letters in front of its
+// issues' numbers instead of the team key.
 function TicketLetters({ team, canWrite }: { team: TabProps['team']; canWrite: boolean }) {
   const app = useApp()
-  const [edit, setEdit] = useState<{ epic?: { id: number; title: string }; project?: { id: number; name: string } } | null>(null)
+  const [edit, setEdit] = useState<{ id: number; name: string } | null>(null)
   if (!team.letters) return null
-  const epics = app.epics.filter(e => e.team_id === team.id)
-  const projects = app.projects.filter(p => p.team_ids.includes(team.id) && !p.deleted_at && (p.status !== 'completed' && p.status !== 'canceled' || !!lettersOf(team, { project_id: p.id })))
-  const unused = team.letters.filter(l => !l.epic_id && !l.project_id).map(l => l.letters)
-  const line = (key: string, mark: ReactNode, name: string, sub: string, letters: string, open: () => void) => (
-    <div key={key} className="ui-letters-row">
-      {mark}<span className="grow ellipsis" title={name}>{name}{sub && <span className="faint small"> · {sub}</span>}</span>
-      {letters ? <span className="ui-key">{letters}</span> : <span className="faint small">{team.key}</span>}
-      <button type="button" className="btn sm" disabled={!canWrite} onClick={open}>{letters ? 'Change' : 'Set letters'}</button>
-    </div>
-  )
+  const done = (s: string) => s === 'completed' || s === 'canceled'
+  const projects = app.projects.filter(p => p.team_ids.includes(team.id) && !p.deleted_at && (!done(p.status) || !!lettersOf(team, p.id)))
+  const unused = team.letters.filter(l => !l.project_id).map(l => l.letters)
   return (
     <Section title="Ticket letters">
-      <p className="muted small" style={{ margin: 0 }}>An epic or a project can have its own short letters, so its issues read <b>CH-12</b> instead of <b>{team.key}-12</b>.
-        An issue takes its epic’s letters, else its project’s, else {team.key}. The number stays {team.name}’s, so {team.key}-12 keeps opening the same issue.</p>
-      {epics.length > 0 && <div className="ui-letters">
-        <div className="ui-letters-head">Epics</div>
-        {epics.map(e => line(`e${e.id}`, <Icon name="epic" size={14} className="epic-mark" />, e.title, `${e.total} issue${e.total === 1 ? '' : 's'}`, lettersOf(team, { epic_id: e.id }), () => setEdit({ epic: { id: e.id, title: e.title } })))}
-      </div>}
-      {projects.length > 0 && <div className="ui-letters">
-        <div className="ui-letters-head">Projects</div>
-        {projects.map(p => line(`p${p.id}`, <ProjectMark icon={p.icon} color={p.color} size={15} />, p.name, '', lettersOf(team, { project_id: p.id }), () => setEdit({ project: { id: p.id, name: p.name } })))}
-      </div>}
-      {epics.length + projects.length === 0 && <p className="faint small" style={{ margin: 0 }}>This team has no epics or projects yet.</p>}
+      <p className="muted small" style={{ margin: 0 }}>A project can have its own short letters, so its issues read <b>CH-12</b> instead of <b>{team.key}-12</b>.
+        An issue without a project starts with {team.key}. The number stays {team.name}’s, so {team.key}-12 keeps opening the same issue, also after it moves to another project.</p>
+      {projects.length > 0 ? <div className="ui-letters">
+        {projects.map(p => { const letters = lettersOf(team, p.id); return (
+          <div key={p.id} className="ui-letters-row">
+            <ProjectMark icon={p.icon} color={p.color} size={15} /><span className="grow ellipsis" title={p.name}>{p.name}</span>
+            {letters ? <span className="ui-key">{letters}</span> : <span className="faint small">{team.key}</span>}
+            <button type="button" className="btn sm" disabled={!canWrite} onClick={() => setEdit({ id: p.id, name: p.name })}>{letters ? 'Change' : 'Set letters'}</button>
+          </div>
+        ) })}
+      </div> : <p className="faint small" style={{ margin: 0 }}>This team has no projects yet.</p>}
       {unused.length > 0 && <p className="faint small" style={{ margin: 0 }}>No longer in use: {unused.join(', ')}. They still open the old identifiers, and only {team.name} can use them again.</p>}
-      {edit && <LettersDialog team={team} epic={edit.epic} project={edit.project} onClose={() => setEdit(null)} />}
+      {edit && <LettersDialog team={team} project={edit} onClose={() => setEdit(null)} />}
     </Section>
   )
 }
