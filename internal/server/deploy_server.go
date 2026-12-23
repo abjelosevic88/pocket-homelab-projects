@@ -54,7 +54,7 @@ func (b *branchIssues) byIdent(ident string) *store.BranchIssue {
 		return v
 	}
 	var out *store.BranchIssue
-	if id, err := b.s.store.IssueIDByIdentifier(b.ctx, ident); err == nil {
+	if id, err := b.s.store.IssueIDInText(b.ctx, ident); err == nil {
 		if is, err := b.s.store.GetIssue(b.ctx, id, b.uid); err == nil && is.TeamID == b.team.ID && is.DeletedAt == nil {
 			out = &store.BranchIssue{Identifier: is.Identifier, Title: is.Title}
 		}

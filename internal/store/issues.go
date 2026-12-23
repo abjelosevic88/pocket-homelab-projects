@@ -583,6 +583,11 @@ func (s *Store) UpdateIssue(ctx context.Context, is *Issue, prevType string, his
 	if err := s.stampState(ctx, tx, is, prevType); err != nil {
 		return err
 	}
+	// what it and its sub-issues read now stays theirs: branches and pull
+	// requests name it after the issue moves to another epic or project
+	if err := rememberIdents(ctx, tx, `(i.id = ?1 OR i.parent_id = ?1 OR i.parent_id IN (SELECT id FROM issues WHERE parent_id = ?1))`, is.ID); err != nil {
+		return err
+	}
 	is.UpdatedAt = Now()
 	if _, err := tx.ExecContext(ctx, `UPDATE issues SET team_id = ?, number = ?, title = ?, description = ?, state_id = ?, priority = ?, estimate = ?,
 		assignee_id = ?, project_id = ?, milestone_id = ?, cycle_id = ?, parent_id = ?, is_epic = ?, epic_id = ?, due_date = ?, sort_order = ?, snoozed_until = ?,

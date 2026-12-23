@@ -188,7 +188,7 @@ func closingIDs(text string) map[string]bool {
 }
 
 func (s *Server) issueOfTeam(ctx context.Context, team *store.Team, ident string) *store.Issue {
-	id, err := s.store.IssueIDByIdentifier(ctx, ident)
+	id, err := s.store.IssueIDInText(ctx, ident) // letters only for an issue that goes or went by them
 	if err != nil {
 		return nil
 	}
