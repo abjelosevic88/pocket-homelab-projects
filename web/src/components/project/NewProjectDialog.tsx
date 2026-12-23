@@ -1,6 +1,6 @@
 // "New project": name, summary, icon and colour, teams, lead, members,
 // status, priority, dates, update cadence and optional first milestones.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
@@ -11,6 +11,7 @@ import { Icon } from '../icons'
 import { PersonAvatar, PriorityIcon, ProjectMark, ProjectStatusIcon, PROJECT_STATUS_LABEL } from '../issue-bits'
 import { DateMenu, PickerMenu, TeamMark, useItems } from '../pickers'
 import { type Anchor, Modal, useToast } from '../ui'
+import { asLetters, LETTERS_RE, LettersHelp, useSuggestedLetters } from '../Letters'
 import { AvatarStack, CADENCES, cadenceLabel, IconPicker, peopleItems, priorityItems, PROJECT_COLORS, PropChip, statusItems, useTeamPeople } from './common'
 
 type Open = 'icon' | 'status' | 'priority' | 'lead' | 'members' | 'teams' | 'start' | 'target' | 'cadence' | `ms-${number}`
@@ -39,6 +40,12 @@ export function NewProjectDialog({ onClose, defaultTeamId, defaultStatus }: { on
   const [milestones, setMilestones] = useState<{ name: string; target_date: string }[]>([])
   const [open, setOpen] = useState<{ kind: Open; anchor: Anchor } | null>(null)
   const [busy, setBusy] = useState(false)
+  // ticket letters for its issues in the first team, suggested from the name until someone types their own
+  const [letters, setLetters] = useState('')
+  const lettersTyped = useRef(false)
+  const lettersTeam = app.team(teamIds[0])
+  const suggested = useSuggestedLetters(lettersTeam, name, !lettersTyped.current)
+  useEffect(() => { if (!lettersTyped.current) setLetters(suggested) }, [suggested])
   const people = useTeamPeople(teamIds)
   const lead = app.person(leadId)
   const show = (kind: Open) => (a: Anchor) => setOpen({ kind, anchor: a })
@@ -48,12 +55,13 @@ export function NewProjectDialog({ onClose, defaultTeamId, defaultStatus }: { on
     if (!name.trim()) { toast('Give the project a name', 'err'); return }
     if (!teamIds.length) { toast('Choose at least one team', 'err'); return }
     if (start && target && target < start) { toast('The target date is before the start date', 'err'); return }
+    if (letters && !LETTERS_RE.test(letters)) { toast('Ticket letters are 2 to 5 letters or digits, starting with a letter', 'err'); return }
     setBusy(true)
     try {
       const p = await api.post<Project>(`${V1}/projects`, {
         name: name.trim(), summary: summary.trim(), icon, color, team_ids: teamIds, lead_id: leadId && peopleIds.has(leadId) ? leadId : 0,
         member_ids: memberIds.filter(id => peopleIds.has(id)), status, priority, start_date: start, target_date: target, update_cadence_days: cadence,
-        milestones: milestones.filter(m => m.name.trim()),
+        milestones: milestones.filter(m => m.name.trim()), ...(letters ? { letters } : {}),
       })
       await app.reload()
       toast(<>Created “{p.name}”</>)
@@ -87,6 +95,12 @@ export function NewProjectDialog({ onClose, defaultTeamId, defaultStatus }: { on
             <PropChip icon={<Icon name="target" size={14} />} label={target ? `Target ${shortDate(target)}` : 'Target date'} onOpen={show('target')} title="Target date" />
             <PropChip icon={<Icon name="bell" size={14} />} label={cadenceLabel(cadence)} onOpen={show('cadence')} title="Update reminders for the lead" />
           </div>
+          {lettersTeam?.letters && <label className="np-letters">
+            <span className="muted">Ticket letters</span>
+            <input className="letters-input" value={letters} spellCheck={false} autoComplete="off" placeholder="e.g. CH" aria-label="Ticket letters"
+              onChange={e => { lettersTyped.current = true; setLetters(asLetters(e.target.value)) }} />
+            <span className="faint small"><LettersHelp team={lettersTeam} letters={letters} /></span>
+          </label>}
           <div className="np-ms">
             {milestones.map((m, i) => (
               <div key={i} className="np-ms-row">

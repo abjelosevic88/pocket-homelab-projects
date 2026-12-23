@@ -72,7 +72,7 @@ type Team struct {
 	NotesFolder string `json:"notes_folder"`
 	// The team tracks releases (Releases tab, tested / released / users told).
 	ReleasesOn bool `json:"releases_on"`
-	// Letters are the ticket letters of the team's epics and projects, and ones no longer in use.
+	// Letters are the ticket letters of the team's projects, and ones no longer in use.
 	Letters []TicketLetters `json:"letters"`
 }
 
@@ -246,38 +246,36 @@ type CycleSnapshot struct {
 
 // Issue is a unit of work.
 type Issue struct {
-	ID          int64    `json:"id"`
-	TeamID      int64    `json:"team_id"`
-	Number      int64    `json:"number"`
-	Identifier  string   `json:"identifier"`
-	Title       string   `json:"title"`
-	Description string   `json:"description,omitempty"`
-	StateID     int64    `json:"state_id"`
-	Priority    int      `json:"priority"`
-	Estimate    *float64 `json:"estimate"`
-	AssigneeID  *int64   `json:"assignee_id"`
-	CreatorID   *int64   `json:"creator_id"`
-	ProjectID   *int64   `json:"project_id"`
-	MilestoneID *int64   `json:"milestone_id"`
-	CycleID     *int64   `json:"cycle_id"`
-	ParentID    *int64   `json:"parent_id"`
-	IsEpic      bool     `json:"is_epic"`
-	EpicID      *int64   `json:"epic_id"`
-	// Letters are an epic's own ticket letters ("CH": its issues are CH-12, not WEB-12).
-	Letters      string  `json:"letters,omitempty"`
-	DueDate      string  `json:"due_date"`
-	SortOrder    float64 `json:"sort_order"`
-	SnoozedUntil string  `json:"snoozed_until"`
-	SourceApp    string  `json:"source_app"`
-	SourceRef    string  `json:"source_ref"`
-	SourceURL    string  `json:"source_url"`
-	CreatedAt    string  `json:"created_at"`
-	UpdatedAt    string  `json:"updated_at"`
-	StartedAt    *string `json:"started_at"`
-	CompletedAt  *string `json:"completed_at"`
-	CanceledAt   *string `json:"canceled_at"`
-	ArchivedAt   *string `json:"archived_at"`
-	DeletedAt    *string `json:"deleted_at,omitempty"`
+	ID           int64    `json:"id"`
+	TeamID       int64    `json:"team_id"`
+	Number       int64    `json:"number"`
+	Identifier   string   `json:"identifier"`
+	Title        string   `json:"title"`
+	Description  string   `json:"description,omitempty"`
+	StateID      int64    `json:"state_id"`
+	Priority     int      `json:"priority"`
+	Estimate     *float64 `json:"estimate"`
+	AssigneeID   *int64   `json:"assignee_id"`
+	CreatorID    *int64   `json:"creator_id"`
+	ProjectID    *int64   `json:"project_id"`
+	MilestoneID  *int64   `json:"milestone_id"`
+	CycleID      *int64   `json:"cycle_id"`
+	ParentID     *int64   `json:"parent_id"`
+	IsEpic       bool     `json:"is_epic"`
+	EpicID       *int64   `json:"epic_id"`
+	DueDate      string   `json:"due_date"`
+	SortOrder    float64  `json:"sort_order"`
+	SnoozedUntil string   `json:"snoozed_until"`
+	SourceApp    string   `json:"source_app"`
+	SourceRef    string   `json:"source_ref"`
+	SourceURL    string   `json:"source_url"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
+	StartedAt    *string  `json:"started_at"`
+	CompletedAt  *string  `json:"completed_at"`
+	CanceledAt   *string  `json:"canceled_at"`
+	ArchivedAt   *string  `json:"archived_at"`
+	DeletedAt    *string  `json:"deleted_at,omitempty"`
 
 	StateType   string  `json:"state_type"`
 	LabelIDs    []int64 `json:"label_ids"`

@@ -66,7 +66,6 @@ export function historySentence(h: History, isMe: (id: number | null) => boolean
     case 'milestone': return h.to_value && h.to_value !== '0' ? <>set the milestone to <B>{to}</B></> : <>removed the milestone <B>{from}</B></>
     case 'cycle': return h.to_value && h.to_value !== '0' ? <>moved the issue to <B>{to}</B></> : <>removed the issue from <B>{from}</B></>
     case 'epic': return h.to_value && h.to_value !== '0' ? <>moved the issue into the epic <B>{to}</B></> : <>took the issue out of the epic <B>{from}</B></>
-    case 'letters': return h.to_value ? <>set the epic’s ticket letters to <B>{h.to_value}</B></> : <>removed the epic’s ticket letters <B>{h.from_value}</B></>
     case 'is_epic': return h.to_value === 'true' ? <>made this an epic</> : <>turned this epic back into an issue</>
     case 'parent': return h.to_value && h.to_value !== '0' ? <>made this a sub-issue of <B>{to}</B></> : <>removed the parent <B>{from}</B></>
     case 'due_date': return h.to_value ? <>set the due date to <B>{shortDate(h.to_value)}</B></> : <>removed the due date</>

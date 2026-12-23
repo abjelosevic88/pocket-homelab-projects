@@ -277,7 +277,7 @@ func (s *Server) suggestKey(ctx context.Context, name string) string {
 	}
 	key := base
 	for i := 2; i < 100; i++ {
-		if !s.store.LettersInUse(ctx, key) { // no team's key, no epic's or project's letters
+		if !s.store.LettersInUse(ctx, key) { // no team's key, no project's letters
 			return key
 		}
 		key = base + strconv.Itoa(i)

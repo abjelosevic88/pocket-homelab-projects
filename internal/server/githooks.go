@@ -153,7 +153,7 @@ func (s *Server) handleGitHook(w http.ResponseWriter, r *http.Request) {
 }
 
 // teamIdents finds the identifiers of the team's issues in text: the ones
-// that start with its key or with letters of its epics and projects.
+// that start with its key or with letters of its projects.
 func (s *Server) teamIdents(team *store.Team, text string) []string {
 	seen := map[string]bool{}
 	var out []string

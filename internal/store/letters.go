@@ -1,9 +1,10 @@
 package store
 
-// Ticket letters: an epic, or a project within a team, can have its own short
-// letters that stand in front of its issues' numbers instead of the team key
-// ("CH-1185" for the Checkout epic, not "WEB-1185"). The number stays the
-// team's, so an issue keeps it wherever it moves inside the team.
+// Ticket letters: a project can have its own short letters within a team.
+// They stand in front of its issues' numbers instead of the team key
+// ("CH-1185" for the Checkout project, not "WEB-1185"). The number stays the
+// team's and nothing is stored on the issue: what it reads follows the
+// project it is in.
 //
 // Letters belong to exactly one team, like a second key of that team: any of
 // a team's letters (also ones no longer in use) plus a number opens the
@@ -21,12 +22,11 @@ import (
 // starting with a letter.
 var LettersRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,4}$`)
 
-// TicketLetters are letters of a team and what they stand for now (neither
-// an epic nor a project: no longer in use).
+// TicketLetters are letters of a team and the project they stand for now
+// (none: no longer in use).
 type TicketLetters struct {
 	Letters   string `json:"letters"`
 	TeamID    int64  `json:"team_id"`
-	EpicID    *int64 `json:"epic_id,omitempty"`
 	ProjectID *int64 `json:"project_id,omitempty"`
 }
 
@@ -35,29 +35,15 @@ type LettersTakenError struct {
 	Letters string
 	TeamKey bool          // they are a team's key
 	Other   bool          // another team's letters
-	By      TicketLetters // the epic or project of the same team
+	By      TicketLetters // the project of the same team
 }
 
 func (e *LettersTakenError) Error() string { return "the letters " + e.Letters + " are taken" }
 
-// epicOfSQL is the epic issue i counts under for its letters: itself when it
-// is an epic, its own epic, else the epic of the issue it is a sub-issue of
-// (and of that one's parent).
-func epicOfSQL(i string) string {
-	return `CASE WHEN ` + i + `.is_epic = 1 THEN ` + i + `.id ELSE COALESCE(` + i + `.epic_id,
-		(SELECT COALESCE(lp.epic_id, (SELECT lg.epic_id FROM issues lg WHERE lg.id = lp.parent_id)) FROM issues lp WHERE lp.id = ` + i + `.parent_id)) END`
-}
-
 // PrefixSQL is what stands in front of the number of issue i (its team is
-// t): the letters of its epic, else of its project in this team, else the
-// team key. Only a live epic of the same team counts, as in epicJoin.
+// t): the letters of its project in this team, else the team key.
 func PrefixSQL(i, t string) string {
-	return `COALESCE(
-		(SELECT tl.letters FROM ticket_letters tl JOIN issues le ON le.id = tl.epic_id
-			WHERE tl.epic_id = ` + epicOfSQL(i) + ` AND tl.team_id = ` + i + `.team_id
-				AND le.team_id = ` + i + `.team_id AND le.is_epic = 1 AND le.deleted_at IS NULL),
-		(SELECT tl.letters FROM ticket_letters tl WHERE tl.project_id = ` + i + `.project_id AND tl.team_id = ` + i + `.team_id),
-		` + t + `.key)`
+	return `COALESCE((SELECT tl.letters FROM ticket_letters tl WHERE tl.project_id = ` + i + `.project_id AND tl.team_id = ` + i + `.team_id), ` + t + `.key)`
 }
 
 // identSQL is the identifier of issue i of team t.
@@ -71,21 +57,19 @@ func scanLetters(rows *sql.Rows) ([]TicketLetters, error) {
 	out := []TicketLetters{}
 	for rows.Next() {
 		var l TicketLetters
-		var epic, project sql.NullInt64
-		if err := rows.Scan(&l.Letters, &l.TeamID, &epic, &project); err != nil {
+		var project sql.NullInt64
+		if err := rows.Scan(&l.Letters, &l.TeamID, &project); err != nil {
 			return nil, err
 		}
-		l.EpicID, l.ProjectID = nullI64(epic), nullI64(project)
+		l.ProjectID = nullI64(project)
 		out = append(out, l)
 	}
 	return out, rows.Err()
 }
 
-// lettersCols reads letters with what they stand for now: an epic that was
-// trashed, stopped being an epic or left the team no longer holds them.
-const lettersCols = `tl.letters, tl.team_id,
-	(SELECT le.id FROM issues le WHERE le.id = tl.epic_id AND le.team_id = tl.team_id AND le.is_epic = 1 AND le.deleted_at IS NULL),
-	(SELECT p.id FROM projects p WHERE p.id = tl.project_id AND p.deleted_at IS NULL)`
+// lettersCols reads letters with the project they stand for now (a deleted
+// project no longer holds them).
+const lettersCols = `tl.letters, tl.team_id, (SELECT p.id FROM projects p WHERE p.id = tl.project_id AND p.deleted_at IS NULL)`
 
 // TeamLetters lists a team's letters, the ones in use first.
 func (s *Store) TeamLetters(ctx context.Context, teamID int64) ([]TicketLetters, error) {
@@ -128,8 +112,8 @@ func (s *Store) LettersInUse(ctx context.Context, letters string) bool {
 	return n > 0
 }
 
-// lettersFree reports whether the team may give the letters to an epic or a
-// project: nobody else's, and not standing for something of its own already.
+// lettersFree reports whether the team may give the letters to a project:
+// nobody else's, and not standing for another project of its own.
 func lettersFree(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, teamID int64, letters string) error {
@@ -141,53 +125,42 @@ func lettersFree(ctx context.Context, q interface {
 		return &LettersTakenError{Letters: letters, TeamKey: true}
 	}
 	var l TicketLetters
-	var epic, project sql.NullInt64
-	err := q.QueryRowContext(ctx, `SELECT `+lettersCols+` FROM ticket_letters tl WHERE tl.letters = ?`, letters).Scan(&l.Letters, &l.TeamID, &epic, &project)
+	var project sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT `+lettersCols+` FROM ticket_letters tl WHERE tl.letters = ?`, letters).Scan(&l.Letters, &l.TeamID, &project)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	l.EpicID, l.ProjectID = nullI64(epic), nullI64(project)
+	l.ProjectID = nullI64(project)
 	if l.TeamID != teamID {
 		return &LettersTakenError{Letters: letters, Other: true}
 	}
-	if l.EpicID != nil || l.ProjectID != nil {
+	if l.ProjectID != nil {
 		return &LettersTakenError{Letters: letters, By: l}
 	}
 	return nil
 }
 
-// LettersFree reports whether the team may give the letters to the epic (or
-// the project): nil, or a *LettersTakenError. Its own letters are free to it.
-func (s *Store) LettersFree(ctx context.Context, teamID int64, epicID, projectID *int64, letters string) error {
+// LettersFree reports whether the team may give the letters to the project
+// (0: a new one): nil, or a *LettersTakenError. Its own letters are free to it.
+func (s *Store) LettersFree(ctx context.Context, teamID, projectID int64, letters string) error {
 	letters = strings.ToUpper(strings.TrimSpace(letters))
 	if !LettersRe.MatchString(letters) {
 		return errors.New("letters are 2 to 5 letters or digits and start with a letter")
 	}
 	err := lettersFree(ctx, s.DB, teamID, letters)
 	var taken *LettersTakenError
-	if errors.As(err, &taken) && !taken.TeamKey && !taken.Other {
-		if epicID != nil && taken.By.EpicID != nil && *taken.By.EpicID == *epicID || projectID != nil && taken.By.ProjectID != nil && *taken.By.ProjectID == *projectID {
-			return nil
-		}
+	if errors.As(err, &taken) && taken.By.ProjectID != nil && *taken.By.ProjectID == projectID {
+		return nil
 	}
 	return err
 }
 
-// SetEpicLetters gives an epic its letters; "" takes them away (they stay
-// the team's and keep opening the old identifiers).
-func (s *Store) SetEpicLetters(ctx context.Context, teamID, epicID int64, letters string) error {
-	return s.setLetters(ctx, teamID, &epicID, nil, letters)
-}
-
-// SetProjectLetters gives a project its letters within one team.
+// SetProjectLetters gives a project its letters within one team; "" takes
+// them away (they stay the team's and keep opening the old identifiers).
 func (s *Store) SetProjectLetters(ctx context.Context, teamID, projectID int64, letters string) error {
-	return s.setLetters(ctx, teamID, nil, &projectID, letters)
-}
-
-func (s *Store) setLetters(ctx context.Context, teamID int64, epicID, projectID *int64, letters string) error {
 	letters = strings.ToUpper(strings.TrimSpace(letters))
 	if letters != "" && !LettersRe.MatchString(letters) {
 		return errors.New("letters are 2 to 5 letters or digits and start with a letter")
@@ -201,22 +174,16 @@ func (s *Store) setLetters(ctx context.Context, teamID int64, epicID, projectID 
 		return err
 	}
 	// let go of what it had
-	if epicID != nil {
-		_, err = tx.ExecContext(ctx, `UPDATE ticket_letters SET epic_id = NULL WHERE epic_id = ?`, *epicID)
-	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE ticket_letters SET project_id = NULL WHERE project_id = ? AND team_id = ?`, *projectID, teamID)
-	}
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE ticket_letters SET project_id = NULL WHERE project_id = ? AND team_id = ?`, projectID, teamID); err != nil {
 		return err
 	}
 	if letters != "" {
 		if err := lettersFree(ctx, tx, teamID, letters); err != nil {
 			return err
 		}
-		// (letters whose epic or project is gone are taken over)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_letters (letters, team_id, epic_id, project_id, created_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (letters) DO UPDATE SET epic_id = excluded.epic_id, project_id = excluded.project_id`,
-			letters, teamID, ptrArg(epicID), ptrArg(projectID), Now()); err != nil {
+		// (letters whose project is gone are taken over)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_letters (letters, team_id, project_id, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (letters) DO UPDATE SET project_id = excluded.project_id`, letters, teamID, projectID, Now()); err != nil {
 			return conflict(err)
 		}
 	}
@@ -255,9 +222,9 @@ func (s *Store) IssueIdentifier(ctx context.Context, id int64) string {
 	return ident
 }
 
-// ErrKeyIsLetters: a team can't take a key that is an epic's or a project's
-// letters (they open that team's issues).
-var ErrKeyIsLetters = errors.New("an epic or a project already has those letters; choose another key")
+// ErrKeyIsLetters: a team can't take a key that is a project's letters (they
+// open that team's issues).
+var ErrKeyIsLetters = errors.New("a project already has those letters; choose another key")
 
 func (s *Store) keyIsLetters(ctx context.Context, key string) bool {
 	var n int
@@ -278,7 +245,7 @@ func rememberIdents(ctx context.Context, tx *sql.Tx, where string, args ...any) 
 // IssueIDInText resolves an identifier someone or something wrote in free
 // text (a branch name, a commit, a pull request's title). There letters
 // count only for an issue that goes or went by them: "demo-2" in a branch
-// is not issue 2 of the team that has an epic with the letters DEMO. The
+// is not issue 2 of the team that has a project with the letters DEMO. The
 // team's key and former identifiers count as always.
 func (s *Store) IssueIDInText(ctx context.Context, ident string) (int64, error) {
 	id, err := s.IssueIDByIdentifier(ctx, ident)

@@ -131,8 +131,10 @@ type projectInput struct {
 	UpdateCadenceDays *int     `json:"update_cadence_days"`
 	SortOrder         *float64 `json:"sort_order"`
 	TeamIDs           *[]int64 `json:"team_ids"`
-	MemberIDs         *[]int64 `json:"member_ids"`
-	Milestones        []struct {
+	// Letters are the new project's ticket letters in its first team ("CH": its issues read CH-12).
+	Letters    *string  `json:"letters"`
+	MemberIDs  *[]int64 `json:"member_ids"`
+	Milestones []struct {
 		Name       string `json:"name"`
 		TargetDate string `json:"target_date"`
 	} `json:"milestones"`
@@ -337,6 +339,14 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		now := store.Now()
 		p.StartedAt = &now
 	}
+	letters := ""
+	if in.Letters != nil {
+		letters = strings.TrimSpace(*in.Letters)
+	}
+	if err := s.checkLetters(ctx, p.TeamIDs[0], 0, letters, p.Name); err != nil {
+		s.fail(w, err, "project")
+		return
+	}
 	payload := map[string]any{"name": p.Name, "status": p.Status, "audience_emails": s.teamEmails(ctx, p.TeamIDs...)}
 	if who.id > 0 {
 		payload["user_email"] = s.userEmail(ctx, who.id)
@@ -358,6 +368,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			Title: who.name + " added you to the project " + p.Name, Body: p.Summary}, who.base+"/project/"+strconv.FormatInt(p.ID, 10))
 	}
 	fresh, _ := s.store.GetProject(ctx, p.ID)
+	if letters != "" && fresh != nil {
+		if err := s.setProjectLetters(ctx, who, p.TeamIDs[0], fresh, letters); err != nil {
+			s.log.Warn("new project: letters", "project", p.Name, "err", err)
+		}
+	}
 	s.changed(r, "project", p.TeamIDs, p.ID)
 	for _, t := range p.TeamIDs {
 		s.webhook(t, "project.created", fresh)

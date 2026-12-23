@@ -1,13 +1,12 @@
 package server
 
-// Ticket letters: an epic, or a project within a team, can have its own
-// short letters in front of its issues' numbers instead of the team key
-// ("CH-1185", not "WEB-1185"). The store keeps them (store/letters.go); here
-// are the endpoints, the suggestion from a name and what follows a change.
+// Ticket letters: a project can have its own short letters within a team,
+// in front of its issues' numbers instead of the team key ("CH-1185", not
+// "WEB-1185"). The store keeps them (store/letters.go); here are the
+// endpoints, the suggestion from a name and what follows a change.
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -127,11 +126,6 @@ func (s *Server) lettersErr(ctx context.Context, err error, name string) error {
 	switch {
 	case taken.TeamKey:
 		msg = taken.Letters + " is the key of a team."
-	case taken.By.EpicID != nil:
-		msg = taken.Letters + " already stands for an epic of this team."
-		if refs, _ := s.store.IssueRefs(ctx, []int64{*taken.By.EpicID}); refs[*taken.By.EpicID].Title != "" {
-			msg = taken.Letters + " already stands for the epic " + refs[*taken.By.EpicID].Title + "."
-		}
 	case taken.By.ProjectID != nil:
 		msg = taken.Letters + " already stands for a project of this team."
 		if p, err := s.store.GetProject(ctx, *taken.By.ProjectID); err == nil {
@@ -152,111 +146,60 @@ type lettersTaken struct{ msg string }
 
 func (e lettersTaken) Error() string { return e.msg }
 
-// checkLetters refuses letters the team can't give the epic (nil: a new one).
-func (s *Server) checkLetters(ctx context.Context, teamID int64, epicID *int64, letters, name string) error {
+// checkLetters refuses letters the team can't give the project (0: a new one).
+func (s *Server) checkLetters(ctx context.Context, teamID, projectID int64, letters, name string) error {
 	if strings.TrimSpace(letters) == "" {
 		return nil
 	}
-	if err := s.store.LettersFree(ctx, teamID, epicID, nil, letters); err != nil {
+	if err := s.store.LettersFree(ctx, teamID, projectID, letters); err != nil {
 		return s.lettersErr(ctx, err, name)
 	}
 	return nil
 }
 
-// setEpicLetters gives an epic its letters ("" takes them away), notes it in
-// the epic's history and tells the team: every issue of the epic reads
-// differently now.
-func (s *Server) setEpicLetters(ctx context.Context, who actor, epic *store.Issue, letters string) error {
-	letters = strings.ToUpper(strings.TrimSpace(letters))
-	if letters == epic.Letters {
-		return nil
+// setProjectLetters gives a project its letters within a team ("" takes them
+// away) and tells the team: every issue of the project reads differently now.
+func (s *Server) setProjectLetters(ctx context.Context, who actor, teamID int64, p *store.Project, letters string) error {
+	if err := s.store.SetProjectLetters(ctx, teamID, p.ID, letters); err != nil {
+		return s.lettersErr(ctx, err, p.Name)
 	}
-	if letters != "" && !epic.IsEpic {
-		return badRequest("only an epic has letters of its own; an issue takes its epic's or its project's")
+	for _, kind := range []string{"team", "project", "issue"} { // everyone's lists and pickers load again
+		s.send(context.WithoutCancel(ctx), change{Kind: kind, TeamIDs: []int64{teamID}, ActorID: who.id})
 	}
-	if err := s.store.SetEpicLetters(ctx, epic.TeamID, epic.ID, letters); err != nil {
-		return s.lettersErr(ctx, err, epic.Title)
-	}
-	_, _ = s.store.DB.ExecContext(ctx, `INSERT INTO history (issue_id, actor_id, actor_app, field, from_value, to_value, from_label, to_label) VALUES (?, ?, ?, 'letters', ?, ?, ?, ?)`,
-		epic.ID, who.idPtr(), who.app, epic.Letters, letters, epic.Letters, letters)
-	s.lettersChanged(ctx, who, epic.TeamID)
 	return nil
 }
 
-// lettersChanged: the team's issues read differently, so everyone's lists
-// and pickers load again.
-func (s *Server) lettersChanged(ctx context.Context, who actor, teamID int64) {
-	for _, kind := range []string{"team", "epic", "issue"} {
-		s.send(context.WithoutCancel(ctx), change{Kind: kind, TeamIDs: []int64{teamID}, ActorID: who.id})
-	}
-}
-
-// handleSetLetters gives an epic, or a project within this team, its letters
-// ({"epic": id or identifier | "project_id": n, "letters": "CH"}; "" takes
-// them away). Answers the team's letters.
+// handleSetLetters gives a project its letters within this team
+// ({"project_id": n, "letters": "CH"}; "" takes them away). Answers the
+// team's letters.
 func (s *Server) handleSetLetters(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Epic      json.RawMessage `json:"epic"`
-		ProjectID int64           `json:"project_id"`
-		Letters   string          `json:"letters"`
+		ProjectID int64  `json:"project_id"`
+		Letters   string `json:"letters"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	ctx := r.Context()
-	a := s.accessOf(r)
-	t, err := s.loadTeam(r, a, chi.URLParam(r, "ref"), needWrite)
+	t, err := s.loadTeam(r, s.accessOf(r), chi.URLParam(r, "ref"), needWrite)
 	if err != nil {
 		s.fail(w, err, "team")
 		return
 	}
-	who := s.actorOf(r)
-	epicRef := strings.Trim(strings.TrimSpace(string(in.Epic)), `"`)
-	switch {
-	case epicRef != "" && epicRef != "null" && epicRef != "0":
-		id, err := s.issueID(ctx, epicRef)
-		if err != nil {
-			s.fail(w, badRequest("unknown epic"), "letters")
-			return
-		}
-		epic, err := s.store.GetIssue(ctx, id, a.uid)
-		if err != nil || epic.TeamID != t.ID || epic.DeletedAt != nil || !epic.IsEpic {
-			s.fail(w, badRequest("that is not an epic of "+t.Name), "letters")
-			return
-		}
-		if err := s.setEpicLetters(ctx, who, epic, in.Letters); err != nil {
-			s.failLetters(w, err)
-			return
-		}
-	case in.ProjectID > 0:
-		p, err := s.store.GetProject(ctx, in.ProjectID)
-		inTeam := false
-		for _, id := range s.store.ProjectTeamIDs(ctx, in.ProjectID) {
-			inTeam = inTeam || id == t.ID
-		}
-		if err != nil || !inTeam {
-			s.fail(w, badRequest("that is not a project of "+t.Name), "letters")
-			return
-		}
-		if err := s.store.SetProjectLetters(ctx, t.ID, p.ID, in.Letters); err != nil {
-			s.failLetters(w, s.lettersErr(ctx, err, p.Name))
-			return
-		}
-		s.lettersChanged(ctx, who, t.ID)
-	default:
-		writeErr(w, http.StatusBadRequest, "say the epic or the project the letters are for")
+	if in.ProjectID <= 0 {
+		writeErr(w, http.StatusBadRequest, "say the project the letters are for (project_id)")
+		return
+	}
+	p, err := s.store.GetProject(ctx, in.ProjectID)
+	if err != nil || !containsID(s.store.ProjectTeamIDs(ctx, in.ProjectID), t.ID) {
+		s.fail(w, badRequest("that is not a project of "+t.Name), "letters")
+		return
+	}
+	if err := s.setProjectLetters(ctx, s.actorOf(r), t.ID, p, in.Letters); err != nil {
+		s.fail(w, err, "letters")
 		return
 	}
 	list, _ := s.store.TeamLetters(ctx, t.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"letters": list})
-}
-
-func (s *Server) failLetters(w http.ResponseWriter, err error) {
-	var taken lettersTaken
-	if errors.As(err, &taken) {
-		writeErr(w, http.StatusConflict, taken.msg)
-		return
-	}
-	s.fail(w, err, "letters")
 }

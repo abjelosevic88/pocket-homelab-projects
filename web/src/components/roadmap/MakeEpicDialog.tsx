@@ -29,7 +29,7 @@ export function MakeEpicDialog({ issue: d, onClose, onMake }: { issue: IssueDeta
       <p className="muted small" style={{ marginTop: 0 }}>An epic holds the issues of one bigger piece of work, and every epic has a project, a lead, Done when and two dates.
         {d.sub_issues.length > 0 && <> Its {d.sub_issues.length} sub-issue{d.sub_issues.length === 1 ? '' : 's'} become the epic’s issues.</>}
         {(d.parent || d.epic) && <> It stops being {d.parent ? `a sub-issue of ${d.parent.identifier}` : `part of ${d.epic!.identifier}`}: epics stand on their own.</>}</p>
-      <EpicFields teamId={d.team_id} today={today} title={d.title} value={f} onChange={x => setF(c => ({ ...c, ...x }))} />
+      <EpicFields teamId={d.team_id} today={today} value={f} onChange={x => setF(c => ({ ...c, ...x }))} />
     </Modal>
   )
 }
