@@ -44,6 +44,40 @@ export function openTab(ref: string, title: string, type?: StateType, note?: Iss
   set(cur ? tabs.map(t => t.ref === r ? { ...t, title, type, note } : t) : [...tabs, { ref: r, title, type, note }], closed.filter(t => t.ref !== r))
 }
 
+/** Issues the app just read. A tab whose issue reads differently now (its
+ *  project got ticket letters, or it moved to another project) follows: the
+ *  number is the team's, so the same team and number is the same issue. The
+ *  tab keeps its place and its side panel. */
+export function tabsFollow(list: ({ identifier: string; team_id: number } | null | undefined)[]) {
+  if (!tabs.length && !closed.length) return
+  const now = new Map<string, string>() // "team#number" → how it reads now
+  for (const i of list) {
+    if (!i?.identifier || !i.team_id) continue
+    const to = i.identifier.toUpperCase()
+    now.set(`${i.team_id}#${to.slice(to.lastIndexOf('-') + 1)}`, to)
+  }
+  let changed = false
+  const follow = (all: IssueTab[]) => {
+    const out: IssueTab[] = []
+    for (const t of all) {
+      const at = t.ref.lastIndexOf('-')
+      const team = prefixTeam.get(t.ref.slice(0, at))
+      const to = team ? now.get(`${team}#${t.ref.slice(at + 1)}`) : undefined
+      if (!to || to === t.ref) { out.push(t); continue }
+      changed = true
+      if (!all.some(x => x.ref === to)) out.push({ ...t, ref: to }) // (already open under the new name: the old tab goes)
+    }
+    return out
+  }
+  const nextTabs = follow(tabs), nextClosed = follow(closed)
+  if (changed) set(nextTabs, nextClosed)
+}
+// what an identifier can start with, and whose it is: a team's key and its projects' letters
+let prefixTeam = new Map<string, number>()
+export function setTabPrefixes(teams: { id: number; key: string; letters?: { letters: string }[] }[]) {
+  prefixTeam = new Map(teams.flatMap(t => [t.key, ...(t.letters || []).map(l => l.letters)].map(p => [p.toUpperCase(), t.id] as [string, number])))
+}
+
 /** The issue's tab, if it has one (its title and status, before it loads). */
 export const tabOf = (ref: string): IssueTab | undefined => tabs.find(t => t.ref === norm(ref))
 
