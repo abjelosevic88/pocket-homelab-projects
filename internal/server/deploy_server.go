@@ -39,8 +39,12 @@ type branchIssues struct {
 
 func (s *Server) newBranchIssues(ctx context.Context, team *store.Team, uid int64) *branchIssues {
 	prs, _ := s.store.TeamPRBranches(ctx, team.ID)
+	prefixes := s.store.TeamPrefixes(ctx, team) // its key and the letters of its epics and projects
+	for i := range prefixes {
+		prefixes[i] = regexp.QuoteMeta(prefixes[i])
+	}
 	return &branchIssues{s: s, ctx: ctx, team: team, uid: uid, prs: prs, seen: map[string]*store.BranchIssue{},
-		ident: regexp.MustCompile(`(?i)(?:^|[/_.-])(` + regexp.QuoteMeta(team.Key) + `-[0-9]{1,9})(?:$|[/_.-])`)}
+		ident: regexp.MustCompile(`(?i)(?:^|[/_.-])((?:` + strings.Join(prefixes, "|") + `)-[0-9]{1,9})(?:$|[/_.-])`)}
 }
 
 // byIdent: an identifier of the team's → its issue (nil = none of the team's).

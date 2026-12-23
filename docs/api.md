@@ -97,6 +97,7 @@ an identifier), `sort` (manual/priority/updated/created/due/title/estimate/ident
 | `GET /projects/{id}/related` | `{notes, calendar}` sections from Pocket Notes and Pocket Calendar |
 | `GET /issues/{ref}/notes` | your notes in Pocket Notes that link to the issue (`{status, detail, new_url, items}`) |
 | `POST /issues/{ref}/notes` | `{note_id}`: link one of your notes to the issue (adds `[AS-7 · title](issue address)` to its end) |
+| `PUT /teams/{ref}/letters` `{epic (id or identifier) \| project_id, letters}` (members) · `GET /teams/{ref}/letters/suggest?name=` | ticket letters: an epic, or a project within this team, gets 2–5 letters that stand in front of its issues' numbers instead of the team key (`CH-1185`, not `WEB-1185`; `""` takes them away). An issue takes its epic's letters (a sub-issue its parent's epic's), else its project's, else the team key. The number stays the team's, letters belong to one team, and any of a team's letters or its key plus the number opens the issue. A new or changed epic also takes `letters` in `POST`/`PATCH /issues`; teams list theirs as `letters: [{letters, epic_id \| project_id}]`. `409` with free letters to take when they are in use |
 | `GET /teams/{ref}/notes` · `PUT` `{folder}` (admins) | the team's folder in Pocket Notes and your notes in it (`{folder, folder_url, notes}`) |
 | `GET /notes/folders` | your folders in Pocket Notes, for pickers |
 | `POST /projects/{id}/event` | a meeting in Pocket Calendar |

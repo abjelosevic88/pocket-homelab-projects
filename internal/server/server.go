@@ -191,6 +191,7 @@ func (s *Server) Router() http.Handler {
 
 			s.teamRoutes(r)
 			s.issueRoutes(r)
+			s.lettersRoutes(r)
 			s.roadmapRoutes(r)
 			s.projectRoutes(r)
 			s.cycleRoutes(r)
@@ -285,6 +286,7 @@ func errForbidden(msg string) error { return forbidden{msg} }
 
 func (s *Server) fail(w http.ResponseWriter, err error, context string) {
 	var ue userError
+	var lt lettersTaken
 	var fb forbidden
 	var re remoteError
 	switch {
@@ -296,6 +298,9 @@ func (s *Server) fail(w http.ResponseWriter, err error, context string) {
 		return
 	case errors.As(err, &ue):
 		writeErr(w, http.StatusBadRequest, ue.msg)
+		return
+	case errors.As(err, &lt):
+		writeErr(w, http.StatusConflict, lt.msg)
 		return
 	case errors.As(err, &fb):
 		writeErr(w, http.StatusForbidden, fb.msg)

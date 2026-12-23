@@ -699,12 +699,12 @@ func (s *Server) shipRows(ctx context.Context, teamID, only int64) (map[int64]*s
 	skip, _ := json.Marshal(s.releaseSettingsOf(ctx, teamID).SkipLabels)
 	rows, err := s.store.DB.QueryContext(ctx, `SELECT COALESCE(sh.no_release, 0),
 		EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label_id IN (SELECT value FROM json_each(?))),
-		(SELECT COUNT(1) FROM attachments a WHERE a.issue_id = i.id AND a.kind = 'pull_request'), i.id, t.key, i.number, i.title, i.state_id, ws.type, ws.name, i.parent_id, i.assignee_id, i.project_id,
+		(SELECT COUNT(1) FROM attachments a WHERE a.issue_id = i.id AND a.kind = 'pull_request'), i.id, `+store.PrefixSQL("i", "t")+`, i.number, i.title, i.state_id, ws.type, ws.name, i.parent_id, i.assignee_id, i.project_id,
 		COALESCE(p.name, ''), i.completed_at, i.is_epic,
 		COALESCE(sh.requested, ''), sh.client_id, COALESCE(c.name, ''), COALESCE(sh.requested_user, ''),
 		sh.tested_at, sh.tested_by, sh.release_id, COALESCE(rl.version, ''), rl.published_at, sh.told_at, sh.told_by,
 		sh.user_tested_at, sh.user_tested_by, sh.test_reminded_at IS NOT NULL, COALESCE(sh.flag_mode, ''), COALESCE(sh.flag, ''),
-		e.id, CASE WHEN e.id IS NULL THEN '' ELSE t.key || '-' || e.number END, COALESCE(e.title, ''),
+		e.id, CASE WHEN e.id IS NULL THEN '' ELSE `+store.IdentSQL("e", "t")+` END, COALESCE(e.title, ''),
 		sh.handed_over_at, sh.handed_over_by, COALESCE(sh.tested_ci, ''),
 		(SELECT eh.handed_over_at FROM issue_ship eh WHERE eh.issue_id = e.id), (SELECT eh.handed_over_by FROM issue_ship eh WHERE eh.issue_id = e.id),
 		`+noUserTestSQL+`

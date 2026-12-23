@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
@@ -11,6 +11,8 @@ import { type Option, Select } from '../../components/Select'
 import { Confirm, errMsg, Field, Modal, SettingRow, Switch, useToast } from '../../components/ui'
 import { ColorSwatches, IconPicker, Section } from '../settings/common'
 import { ReadOnly, type TabProps, usePatchTeam } from './common'
+import { LettersDialog, lettersOf } from '../../components/Letters'
+import { ProjectMark } from '../../components/issue-bits'
 
 const KEY_RE = /^[A-Z][A-Z0-9]{0,6}$/
 
@@ -23,7 +25,7 @@ const ARCHIVE: Option<number>[] = [
   { value: 9, label: 'After 9 months' }, { value: 12, label: 'After 1 year' }, { value: 24, label: 'After 2 years' },
 ]
 
-export function GeneralTab({ team, admin }: TabProps) {
+export function GeneralTab({ team, admin, canWrite }: TabProps) {
   const app = useApp()
   const navigate = useNavigate()
   const { toast } = useToast()
@@ -106,6 +108,8 @@ export function GeneralTab({ team, admin }: TabProps) {
         </SettingRow>
       </Section>
 
+      <TicketLetters team={team} canWrite={canWrite} />
+
       <Section title={archived ? 'Archived team' : 'Leave, archive or delete'} className="ui-danger-zone">
         <SettingRow title="Leave the team" help={admin ? 'If you are the only admin, make someone else an admin first.' : 'You lose access to its issues and projects until someone adds you again.'}>
           <button className="btn" onClick={() => setLeaving(true)}><Icon name="log-out" size={14} />Leave</button>
@@ -150,5 +154,40 @@ function DeleteTeam({ teamKey, name, onClose }: { teamKey: string; name: string;
         <Field label={<>Type <b>{teamKey}</b> to confirm</>}><input value={typed} onChange={e => setTyped(e.target.value)} autoFocus spellCheck={false} autoComplete="off" /></Field>
       </form>
     </Modal>
+  )
+}
+
+// Ticket letters: an epic or a project can have its own short letters in
+// front of its issues' numbers instead of the team key.
+function TicketLetters({ team, canWrite }: { team: TabProps['team']; canWrite: boolean }) {
+  const app = useApp()
+  const [edit, setEdit] = useState<{ epic?: { id: number; title: string }; project?: { id: number; name: string } } | null>(null)
+  if (!team.letters) return null
+  const epics = app.epics.filter(e => e.team_id === team.id)
+  const projects = app.projects.filter(p => p.team_ids.includes(team.id) && !p.deleted_at && (p.status !== 'completed' && p.status !== 'canceled' || !!lettersOf(team, { project_id: p.id })))
+  const unused = team.letters.filter(l => !l.epic_id && !l.project_id).map(l => l.letters)
+  const line = (key: string, mark: ReactNode, name: string, sub: string, letters: string, open: () => void) => (
+    <div key={key} className="ui-letters-row">
+      {mark}<span className="grow ellipsis" title={name}>{name}{sub && <span className="faint small"> · {sub}</span>}</span>
+      {letters ? <span className="ui-key">{letters}</span> : <span className="faint small">{team.key}</span>}
+      <button type="button" className="btn sm" disabled={!canWrite} onClick={open}>{letters ? 'Change' : 'Set letters'}</button>
+    </div>
+  )
+  return (
+    <Section title="Ticket letters">
+      <p className="muted small" style={{ margin: 0 }}>An epic or a project can have its own short letters, so its issues read <b>CH-12</b> instead of <b>{team.key}-12</b>.
+        An issue takes its epic’s letters, else its project’s, else {team.key}. The number stays {team.name}’s, so {team.key}-12 keeps opening the same issue.</p>
+      {epics.length > 0 && <div className="ui-letters">
+        <div className="ui-letters-head">Epics</div>
+        {epics.map(e => line(`e${e.id}`, <Icon name="epic" size={14} className="epic-mark" />, e.title, `${e.total} issue${e.total === 1 ? '' : 's'}`, lettersOf(team, { epic_id: e.id }), () => setEdit({ epic: { id: e.id, title: e.title } })))}
+      </div>}
+      {projects.length > 0 && <div className="ui-letters">
+        <div className="ui-letters-head">Projects</div>
+        {projects.map(p => line(`p${p.id}`, <ProjectMark icon={p.icon} color={p.color} size={15} />, p.name, '', lettersOf(team, { project_id: p.id }), () => setEdit({ project: { id: p.id, name: p.name } })))}
+      </div>}
+      {epics.length + projects.length === 0 && <p className="faint small" style={{ margin: 0 }}>This team has no epics or projects yet.</p>}
+      {unused.length > 0 && <p className="faint small" style={{ margin: 0 }}>No longer in use: {unused.join(', ')}. They still open the old identifiers, and only {team.name} can use them again.</p>}
+      {edit && <LettersDialog team={team} epic={edit.epic} project={edit.project} onClose={() => setEdit(null)} />}
+    </Section>
   )
 }

@@ -418,6 +418,7 @@ type issueInput struct {
 	SourceRef      string           `json:"source_ref"`
 	SourceURL      string           `json:"source_url"`
 	Subscribe      *bool            `json:"subscribe"`
+	Letters        *string          `json:"letters"` // an epic's own ticket letters ("CH": its issues are CH-12); "" takes them away
 	planInput                       // an epic's start, target launch, Done when and sign-offs (roadmap.go)
 }
 
@@ -545,6 +546,18 @@ func (s *Server) createIssue(ctx context.Context, a *access, who actor, in issue
 	if err != nil {
 		return nil, err
 	}
+	if in.Letters != nil && strings.TrimSpace(*in.Letters) != "" {
+		if in.IsEpic == nil || !*in.IsEpic {
+			return nil, badRequest("only an epic has letters of its own; an issue takes its epic's or its project's")
+		}
+		title := ""
+		if in.Title != nil {
+			title = *in.Title
+		}
+		if err := s.checkLetters(ctx, teamID, nil, *in.Letters, title); err != nil {
+			return nil, err
+		}
+	}
 	is := &store.Issue{TeamID: teamID, CreatorID: who.idPtr(), SourceApp: who.app, SourceRef: in.SourceRef, SourceURL: in.SourceURL, LabelIDs: []int64{}}
 	if who.app == "git" || who.app == "system" {
 		is.SourceApp = ""
@@ -617,6 +630,13 @@ func (s *Server) createIssue(ctx context.Context, a *access, who actor, in issue
 			s.log.Warn("new epic: plan", "epic", fresh.Identifier, "err", err)
 		}
 	}
+	if in.Letters != nil && fresh.IsEpic && strings.TrimSpace(*in.Letters) != "" {
+		if err := s.setEpicLetters(ctx, who, fresh, *in.Letters); err != nil {
+			s.log.Warn("new epic: letters", "epic", fresh.Identifier, "err", err)
+		} else if again, err := s.store.GetIssue(ctx, fresh.ID, a.uid); err == nil {
+			fresh = again
+		}
+	}
 	return fresh, nil
 }
 
@@ -679,6 +699,7 @@ func (s *Server) applyIssueInput(ctx context.Context, a *access, who actor, team
 			return nil, err
 		}
 		_ = s.store.AddAlias(ctx, old, is.ID)
+		_ = s.store.AddAlias(ctx, team.Key+"-"+strconv.FormatInt(is.Number, 10), is.ID) // also when it went by its epic's letters
 		cur, _ := s.store.GetState(ctx, is.StateID)
 		is.TeamID, is.Number, is.Identifier = target.ID, num, key+"-"+strconv.FormatInt(num, 10)
 		if in.StateID == nil && in.State == "" {
@@ -1240,6 +1261,28 @@ func (s *Server) handlePatchIssue(w http.ResponseWriter, r *http.Request) {
 
 // updateIssue applies a change to an issue and tells everyone concerned.
 func (s *Server) updateIssue(ctx context.Context, a *access, who actor, is *store.Issue, in issueInput) (*store.Issue, error) {
+	if in.Letters != nil { // an epic's own letters: checked first, set after the rest of the change
+		letters := *in.Letters
+		in.Letters = nil
+		epic := is.IsEpic
+		if in.IsEpic != nil {
+			epic = *in.IsEpic
+		}
+		if strings.TrimSpace(letters) != "" && !epic {
+			return nil, badRequest("only an epic has letters of its own; an issue takes its epic's or its project's")
+		}
+		if err := s.checkLetters(ctx, is.TeamID, &is.ID, letters, is.Title); err != nil {
+			return nil, err
+		}
+		out, err := s.updateIssue(ctx, a, who, is, in)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.setEpicLetters(ctx, who, out, letters); err != nil {
+			return nil, err
+		}
+		return s.store.GetIssue(ctx, is.ID, a.uid)
+	}
 	team, err := s.store.GetTeam(ctx, is.TeamID)
 	if err != nil {
 		return nil, err

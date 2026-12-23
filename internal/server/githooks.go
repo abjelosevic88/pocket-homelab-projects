@@ -152,12 +152,20 @@ func (s *Server) handleGitHook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"linked": linked})
 }
 
-// teamIdents finds the identifiers of the team's issues in text.
+// teamIdents finds the identifiers of the team's issues in text: the ones
+// that start with its key or with letters of its epics and projects.
 func (s *Server) teamIdents(team *store.Team, text string) []string {
 	seen := map[string]bool{}
 	var out []string
+	var own map[string]bool
 	for _, m := range store.IdentifierRe.FindAllStringSubmatch(text, -1) {
-		if !strings.EqualFold(m[1], team.Key) {
+		if own == nil {
+			own = map[string]bool{}
+			for _, p := range s.store.TeamPrefixes(context.Background(), team) {
+				own[p] = true
+			}
+		}
+		if !own[strings.ToUpper(m[1])] {
 			continue
 		}
 		id := strings.ToUpper(m[1]) + "-" + m[2]

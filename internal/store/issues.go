@@ -56,12 +56,13 @@ type IssueFilter struct {
 	Today          string   `json:"-"` // the viewer's local date
 }
 
-const issueSelect = `SELECT i.id, i.team_id, i.number, t.key, i.title, i.description, i.state_id, ws.type, i.priority, i.estimate, i.assignee_id,
+var issueSelect = `SELECT i.id, i.team_id, i.number, ` + PrefixSQL("i", "t") + `, i.title, i.description, i.state_id, ws.type, i.priority, i.estimate, i.assignee_id,
 	i.creator_id, i.project_id, i.milestone_id, i.cycle_id, i.parent_id, i.due_date, i.sort_order, i.snoozed_until, i.source_app,
 	i.source_ref, i.source_url, i.created_at, i.updated_at, i.started_at, i.completed_at, i.canceled_at, i.archived_at, i.deleted_at,
 	(SELECT COUNT(1) FROM issues c WHERE c.parent_id = i.id AND c.deleted_at IS NULL),
 	(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.parent_id = i.id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled')),
-	i.is_epic, CASE WHEN e.id IS NULL THEN NULL ELSE i.epic_id END, COALESCE(e.number, 0), COALESCE(e.title, ''),
+	i.is_epic, CASE WHEN e.id IS NULL THEN NULL ELSE i.epic_id END, COALESCE(e.number, 0), COALESCE(e.title, ''), ` + PrefixSQL("e", "t") + `,
+	COALESCE((SELECT tl.letters FROM ticket_letters tl WHERE tl.epic_id = i.id AND tl.team_id = i.team_id AND i.is_epic = 1), ''),
 	CASE WHEN i.is_epic = 1 THEN (SELECT COUNT(1) FROM issues c WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL) ELSE 0 END,
 	CASE WHEN i.is_epic = 1 THEN (SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled')) ELSE 0 END,
 	(SELECT COUNT(1) FROM comments cm WHERE cm.issue_id = i.id AND cm.deleted_at IS NULL),
@@ -78,7 +79,7 @@ const epicJoin = `LEFT JOIN issues e ON e.id = i.epic_id AND e.team_id = i.team_
 
 func scanIssue(row interface{ Scan(...any) error }) (*Issue, error) {
 	var is Issue
-	var key string
+	var key, epicKey string
 	var est sql.NullFloat64
 	var assignee, creator, project, milestone, cycle, parent, epic sql.NullInt64
 	var epicNumber int64
@@ -86,12 +87,12 @@ func scanIssue(row interface{ Scan(...any) error }) (*Issue, error) {
 	if err := row.Scan(&is.ID, &is.TeamID, &is.Number, &key, &is.Title, &is.Description, &is.StateID, &is.StateType, &is.Priority, &est,
 		&assignee, &creator, &project, &milestone, &cycle, &parent, &is.DueDate, &is.SortOrder, &is.SnoozedUntil, &is.SourceApp,
 		&is.SourceRef, &is.SourceURL, &is.CreatedAt, &is.UpdatedAt, &started, &completed, &canceled, &archived, &deleted,
-		&is.SubTotal, &is.SubDone, &is.IsEpic, &epic, &epicNumber, &is.EpicTitle, &is.EpicTotal, &is.EpicDone, &is.Comments, &is.Attachments, &is.BlockedBy, &is.Blocking, &is.Subscribed); err != nil {
+		&is.SubTotal, &is.SubDone, &is.IsEpic, &epic, &epicNumber, &is.EpicTitle, &epicKey, &is.Letters, &is.EpicTotal, &is.EpicDone, &is.Comments, &is.Attachments, &is.BlockedBy, &is.Blocking, &is.Subscribed); err != nil {
 		return nil, notFound(err)
 	}
 	is.Identifier = key + "-" + strconv.FormatInt(is.Number, 10)
 	if is.EpicID = nullI64(epic); is.EpicID != nil {
-		is.EpicIdentifier = key + "-" + strconv.FormatInt(epicNumber, 10)
+		is.EpicIdentifier = epicKey + "-" + strconv.FormatInt(epicNumber, 10)
 	}
 	is.Estimate = nullF64(est)
 	is.AssigneeID, is.CreatorID, is.ProjectID = nullI64(assignee), nullI64(creator), nullI64(project)
@@ -117,18 +118,29 @@ func (s *Store) GetIssue(ctx context.Context, id, viewerID int64) (*Issue, error
 // IdentifierRe matches an issue identifier in text ("WEB-12").
 var IdentifierRe = regexp.MustCompile(`\b([A-Za-z][A-Za-z0-9]{0,6})-([0-9]{1,9})\b`)
 
-// IssueIDByIdentifier resolves "WEB-12" (current or former identifier) to an issue id.
+// IssueIDByIdentifier resolves "WEB-12" to an issue id: by the team's key,
+// a former identifier, or any letters of the team ("CH-12" is issue 12 of
+// the team CH belongs to, whatever the issue's letters are now).
 func (s *Store) IssueIDByIdentifier(ctx context.Context, ident string) (int64, error) {
 	m := IdentifierRe.FindStringSubmatch(strings.TrimSpace(ident))
 	if m == nil || m[0] != strings.TrimSpace(ident) {
 		return 0, ErrNotFound
 	}
+	prefix := strings.ToUpper(m[1])
 	var id int64
-	err := s.DB.QueryRowContext(ctx, `SELECT i.id FROM issues i JOIN teams t ON t.id = i.team_id WHERE t.key = ? AND i.number = ?`, strings.ToUpper(m[1]), m[2]).Scan(&id)
+	err := s.DB.QueryRowContext(ctx, `SELECT i.id FROM issues i JOIN teams t ON t.id = i.team_id WHERE t.key = ? AND i.number = ?`, prefix, m[2]).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
-	err = s.DB.QueryRowContext(ctx, `SELECT issue_id FROM issue_aliases WHERE identifier = ?`, strings.ToUpper(ident)).Scan(&id)
+	if err = s.DB.QueryRowContext(ctx, `SELECT issue_id FROM issue_aliases WHERE identifier = ?`, prefix+"-"+m[2]).Scan(&id); err == nil {
+		return id, nil
+	}
+	if err = s.DB.QueryRowContext(ctx, `SELECT i.id FROM issues i JOIN ticket_letters tl ON tl.team_id = i.team_id WHERE tl.letters = ? AND i.number = ?`, prefix, m[2]).Scan(&id); err == nil {
+		return id, nil
+	}
+	// it moved to another team since: its old identifier was kept under the team's key
+	err = s.DB.QueryRowContext(ctx, `SELECT a.issue_id FROM ticket_letters tl JOIN teams t ON t.id = tl.team_id
+		JOIN issue_aliases a ON a.identifier = t.key || '-' || ? WHERE tl.letters = ?`, m[2], prefix).Scan(&id)
 	return id, notFound(err)
 }
 
@@ -504,6 +516,8 @@ func (s *Store) CreateIssue(ctx context.Context, is *Issue, actorID int64, actor
 	if err := indexIssue(ctx, tx, is); err != nil {
 		return err
 	}
+	// in an epic or a project with letters, they stand in front of its number
+	_ = tx.QueryRowContext(ctx, `SELECT `+identSQL("i", "t")+` FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ?`, is.ID).Scan(&is.Identifier)
 	if is.ProjectID != nil {
 		if err := ensureProjectTeam(ctx, tx, *is.ProjectID, is.TeamID); err != nil {
 			return err
@@ -624,8 +638,12 @@ func indexIssue(ctx context.Context, tx *sql.Tx, is *Issue) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM issues_fts WHERE rowid = ?`, is.ID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO issues_fts (rowid, ident, title, description) VALUES (?, ?, ?, ?)`, is.ID, is.Identifier, is.Title, is.Description)
-	return err
+	if _, err := tx.ExecContext(ctx, `INSERT INTO issues_fts (rowid, ident, title, description) SELECT i.id, `+identSQL("i", "t")+`, ?, ?
+		FROM issues i JOIN teams t ON t.id = i.team_id WHERE i.id = ?`, is.Title, is.Description, is.ID); err != nil {
+		return err
+	}
+	// its sub-issues go by its epic's letters
+	return reindexIdents(ctx, tx, `SELECT id FROM issues WHERE parent_id = ?1 OR parent_id IN (SELECT id FROM issues WHERE parent_id = ?1)`, is.ID)
 }
 
 func ensureProjectTeam(ctx context.Context, tx *sql.Tx, projectID, teamID int64) error {
@@ -848,7 +866,7 @@ func (s *Store) Epics(ctx context.Context, teamIDs []int64) ([]EpicRef, error) {
 		return out, nil
 	}
 	q, args := inInts(teamIDs)
-	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, i.team_id, t.key, i.number, i.title, i.state_id, ws.type,
+	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, i.team_id, `+PrefixSQL("i", "t")+`, i.number, i.title, i.state_id, ws.type,
 		(SELECT COUNT(1) FROM issues c WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL),
 		(SELECT COUNT(1) FROM issues c JOIN workflow_states cs ON cs.id = c.state_id WHERE c.epic_id = i.id AND c.team_id = i.team_id AND c.deleted_at IS NULL AND cs.type IN ('completed','canceled'))
 		FROM issues i JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id
@@ -877,7 +895,7 @@ func (s *Store) IssueRefs(ctx context.Context, ids []int64) (map[int64]IssueRef,
 		return out, nil
 	}
 	q, args := inInts(ids)
-	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, t.key, i.number, i.title, i.team_id, i.state_id, ws.type, i.priority, i.is_epic FROM issues i
+	rows, err := s.DB.QueryContext(ctx, `SELECT i.id, `+PrefixSQL("i", "t")+`, i.number, i.title, i.team_id, i.state_id, ws.type, i.priority, i.is_epic FROM issues i
 		JOIN teams t ON t.id = i.team_id JOIN workflow_states ws ON ws.id = i.state_id WHERE i.id IN (`+q+`) AND i.deleted_at IS NULL`, args...)
 	if err != nil {
 		return nil, err

@@ -824,7 +824,7 @@ type BranchIssue struct {
 // TeamPRBranches maps the head branches of a team's pull request attachments
 // to their issues (the newest attachment wins a branch).
 func (s *Store) TeamPRBranches(ctx context.Context, teamID int64) (map[string]BranchIssue, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT t.key || '-' || i.number, i.title, a.url, a.state, COALESCE(json_extract(a.meta, '$.branch'), '')
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+identSQL("i", "t")+`, i.title, a.url, a.state, COALESCE(json_extract(a.meta, '$.branch'), '')
 		FROM attachments a JOIN issues i ON i.id = a.issue_id JOIN teams t ON t.id = i.team_id
 		WHERE i.team_id = ? AND a.kind = 'pull_request' AND i.deleted_at IS NULL ORDER BY a.id`, teamID)
 	if err != nil {
