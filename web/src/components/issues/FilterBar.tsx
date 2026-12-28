@@ -203,6 +203,7 @@ export function FilterBar({ filter, onChange, teamIds, extra, on = () => true }:
           .map(f => ({ label: f.label, icon: f.icon, hint: (f.key === 'blocked' || f.key === 'subscribed') && m.get(filter, f.key).length > 0 ? <Icon name="check" size={14} /> : undefined, onSelect: () => open(f.key, menu) })),
       ]} />}
       {pick && <PickerMenu<V> anchor={pick.at} items={m.items(pick.key)} multi={m.multi(pick.key)} selected={m.get(filter, pick.key)}
+        width={pick.key === 'epic' ? 420 : undefined} wrap={pick.key === 'epic'}
         placeholder={`${FILTER_META.find(f => f.key === pick.key)?.label}…`} onPick={v => toggle(pick.key, v)} onClose={() => setPick(null)} />}
     </>
   )

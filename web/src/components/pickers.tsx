@@ -12,15 +12,15 @@ import { type Anchor, rectOf, useDismiss, useIsMobile } from './ui'
 
 export interface PickItem<T> { value: T; label: string; icon?: React.ReactNode; hint?: React.ReactNode; group?: string; keywords?: string }
 
-export function PickerMenu<T extends string | number>({ anchor, items, selected, multi, onPick, onClose, placeholder = 'Search…', width = 260, onCreate, createLabel, footer }: {
+export function PickerMenu<T extends string | number>({ anchor, items, selected, multi, onPick, onClose, placeholder = 'Search…', width = 260, wrap, onCreate, createLabel, footer }: {
   anchor: Anchor; items: PickItem<T>[]; selected?: T | T[] | null; multi?: boolean; onPick: (v: T) => void; onClose: () => void
-  placeholder?: string; width?: number; onCreate?: (text: string) => void; createLabel?: (text: string) => string; footer?: React.ReactNode
+  placeholder?: string; width?: number; wrap?: boolean; onCreate?: (text: string) => void; createLabel?: (text: string) => string; footer?: React.ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [q, setQ] = useState('')
   const [hi, setHi] = useState(0)
-  const [pos, setPos] = useState<{ left: number; top: number; maxH: number } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top: number; maxH: number; width: number } | null>(null)
   const mobile = useIsMobile()
   useDismiss(ref, onClose)
   const sel = useMemo(() => new Set(Array.isArray(selected) ? selected : selected === undefined || selected === null ? [] : [selected]), [selected])
@@ -35,11 +35,12 @@ export function PickerMenu<T extends string | number>({ anchor, items, selected,
     if (mobile) return
     const h = ref.current?.offsetHeight || 300
     const vw = window.innerWidth, vh = window.innerHeight
-    let left = Math.min(anchor.x, vw - width - 8)
+    const w = Math.min(width, vw - 16)
+    let left = Math.min(anchor.x, vw - w - 8)
     let top = anchor.y + anchor.h + 4
     let maxH = Math.min(420, vh - top - 10)
     if (maxH < 200 && anchor.y > vh / 2) { maxH = Math.min(420, anchor.y - 14); top = Math.max(8, anchor.y - 4 - Math.min(h, maxH)) }
-    setPos({ left: Math.max(8, left), top, maxH })
+    setPos({ left: Math.max(8, left), top, maxH, width: w })
   }, [anchor, width, mobile, shown.length])
   useEffect(() => { list.current?.querySelector('.pick-item.hi')?.scrollIntoView({ block: 'nearest' }) }, [hi])
   const choose = (i: number) => {
@@ -54,8 +55,9 @@ export function PickerMenu<T extends string | number>({ anchor, items, selected,
     else if (!q && /^[0-9]$/.test(e.key) && items.length <= 10) { const i = Number(e.key) - 1; if (i >= 0 && i < shown.length) { e.preventDefault(); choose(i) } }
   }
   let lastGroup: string | undefined
+  const initWidth = typeof window === 'undefined' ? width : Math.min(width, window.innerWidth - 16)
   const body = (
-    <div ref={ref} className={`pick-menu ${mobile ? 'as-sheet' : ''}`} style={mobile ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999, width }} onKeyDown={key} role="dialog">
+    <div ref={ref} className={`pick-menu ${mobile ? 'as-sheet' : ''} ${wrap ? 'wrap' : ''}`} style={mobile ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: pos?.width ?? initWidth }} onKeyDown={key} role="dialog">
       {mobile && <div className="sheet-grip" />}
       <div className="pick-search"><Icon name="search" size={14} /><input autoFocus={!mobile} value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} /></div>
       <div className="pick-list" ref={list} role="listbox" aria-multiselectable={multi} style={mobile ? undefined : { maxHeight: (pos?.maxH ?? 380) - 46 }}>
@@ -65,11 +67,11 @@ export function PickerMenu<T extends string | number>({ anchor, items, selected,
           return (
             <React.Fragment key={String(it.value)}>
               {head && <div className="pick-group">{head}</div>}
-              <div role="option" aria-selected={sel.has(it.value)} className={`pick-item ${i === hi ? 'hi' : ''} ${sel.has(it.value) ? 'on' : ''}`}
+              <div role="option" aria-selected={sel.has(it.value)} title={!wrap ? it.label : undefined} className={`pick-item ${i === hi ? 'hi' : ''} ${sel.has(it.value) ? 'on' : ''}`}
                 onMouseEnter={() => setHi(i)} onMouseDown={e => e.preventDefault()} onClick={() => choose(i)}>
                 {multi && <span className={`pick-check ${sel.has(it.value) ? 'on' : ''}`}>{sel.has(it.value) && <Icon name="check" size={11} strokeWidth={3} />}</span>}
                 {it.icon && <span className="pick-ico">{it.icon}</span>}
-                <span className="pick-label ellipsis">{it.label}</span>
+                <span className={`pick-label ${wrap ? '' : 'ellipsis'}`}>{it.label}</span>
                 {it.hint && <span className="pick-hint">{it.hint}</span>}
                 {!multi && sel.has(it.value) && <Icon name="check" size={14} className="pick-tick" />}
                 {!multi && items.length <= 10 && !q && <span className="pick-num">{i + 1}</span>}
@@ -190,7 +192,7 @@ export function PropertyPicker({ prop, issue, anchor, onPatch, onClose }: {
     case 'priority': return <PickerMenu anchor={anchor} items={items.priorities()} selected={issue.priority} placeholder="Set priority…" onPick={v => onPatch({ priority: v })} onClose={onClose} />
     case 'assignee': return <PickerMenu anchor={anchor} items={items.people(issue.team_id)} selected={issue.assignee_id || 0} placeholder="Assign to…" onPick={v => onPatch({ assignee_id: v })} onClose={onClose} />
     case 'project': return <PickerMenu anchor={anchor} items={items.projects(issue.team_id, true, issue.project_id)} selected={issue.project_id || 0} placeholder="Move to project…" onPick={v => onPatch({ project_id: v })} onClose={onClose} />
-    case 'epic': return <PickerMenu anchor={anchor} items={items.epics(issue.team_id, true, issue.id)} selected={issue.epic_id || 0} placeholder="Move to epic…" onPick={v => onPatch({ epic_id: v })} onClose={onClose} />
+    case 'epic': return <PickerMenu anchor={anchor} items={items.epics(issue.team_id, true, issue.id)} selected={issue.epic_id || 0} placeholder="Move to epic…" width={420} wrap onPick={v => onPatch({ epic_id: v })} onClose={onClose} />
     case 'milestone': return <PickerMenu anchor={anchor} items={items.milestones(issue.project_id)} selected={issue.milestone_id || 0} placeholder="Set milestone…" onPick={v => onPatch({ milestone_id: v })} onClose={onClose} />
     case 'cycle': return <PickerMenu anchor={anchor} items={items.cycles(issue.team_id)} selected={issue.cycle_id || 0} placeholder="Move to cycle…" onPick={v => onPatch({ cycle_id: v })} onClose={onClose} />
     case 'estimate': return <PickerMenu anchor={anchor} items={items.estimates(team)} selected={issue.estimate ?? -1} placeholder="Estimate…" onPick={v => onPatch({ estimate: v < 0 ? null : v })} onClose={onClose} />
